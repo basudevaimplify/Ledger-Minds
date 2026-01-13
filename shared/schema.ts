@@ -261,27 +261,58 @@ export const journalHeaders = pgTable("journal_headers", {
   journalDate: timestamp("journal_date").notNull(),
   description: text("description"),
   reference: text("reference"),
-  sourceType: text("source_type"), // manual, invoice, bill, payment
+  sourceType: text("source_type"), // manual, invoice, bill, payment, expense, reversal
   sourceId: integer("source_id"),
-  status: text("status").default("draft").notNull(), // draft, pending_review, approved, posted
-  periodId: integer("period_id"),
+  status: text("status").default("draft").notNull(), // draft, pending_review, approved, posted, reversed
+  periodId: integer("period_id").references(() => fiscalPeriods.id),
+  totalDebit: decimal("total_debit", { precision: 15, scale: 2 }).default("0"),
+  totalCredit: decimal("total_credit", { precision: 15, scale: 2 }).default("0"),
+  reversalOfId: integer("reversal_of_id"), // Points to original journal if this is a reversal
+  reversedById: integer("reversed_by_id"), // Points to reversal journal if this was reversed
+  isAdjustment: boolean("is_adjustment").default(false),
   createdBy: varchar("created_by"),
+  submittedBy: varchar("submitted_by"),
+  submittedAt: timestamp("submitted_at"),
+  reviewedBy: varchar("reviewed_by"),
+  reviewedAt: timestamp("reviewed_at"),
   approvedBy: varchar("approved_by"),
   approvedAt: timestamp("approved_at"),
+  postedBy: varchar("posted_by"),
   postedAt: timestamp("posted_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
 export const journalLines = pgTable("journal_lines", {
   id: serial("id").primaryKey(),
   journalId: integer("journal_id").notNull().references(() => journalHeaders.id),
+  lineNumber: integer("line_number").default(1),
   accountId: integer("account_id").notNull().references(() => chartOfAccounts.id),
   debit: decimal("debit", { precision: 15, scale: 2 }).default("0"),
   credit: decimal("credit", { precision: 15, scale: 2 }).default("0"),
   description: text("description"),
   costCenterId: integer("cost_center_id").references(() => costCenters.id),
+  taxCodeId: integer("tax_code_id").references(() => taxCodes.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+// ============================================
+// General Ledger Balances
+// ============================================
+export const ledgerBalances = pgTable("ledger_balances", {
+  id: serial("id").primaryKey(),
+  accountId: integer("account_id").notNull().references(() => chartOfAccounts.id),
+  periodId: integer("period_id").notNull().references(() => fiscalPeriods.id),
+  openingDebit: decimal("opening_debit", { precision: 15, scale: 2 }).default("0"),
+  openingCredit: decimal("opening_credit", { precision: 15, scale: 2 }).default("0"),
+  periodDebit: decimal("period_debit", { precision: 15, scale: 2 }).default("0"),
+  periodCredit: decimal("period_credit", { precision: 15, scale: 2 }).default("0"),
+  closingDebit: decimal("closing_debit", { precision: 15, scale: 2 }).default("0"),
+  closingCredit: decimal("closing_credit", { precision: 15, scale: 2 }).default("0"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_ledger_account_period").on(table.accountId, table.periodId),
+]);
 
 // ============================================
 // Budgets
@@ -509,8 +540,9 @@ export const insertInvoiceSchema = createInsertSchema(invoices).omit({ id: true,
 export const insertLineItemSchema = createInsertSchema(lineItems).omit({ id: true, createdAt: true });
 export const insertPaymentSchema = createInsertSchema(payments).omit({ id: true, createdAt: true });
 export const insertPaymentAllocationSchema = createInsertSchema(paymentAllocations).omit({ id: true, createdAt: true });
-export const insertJournalHeaderSchema = createInsertSchema(journalHeaders).omit({ id: true, createdAt: true });
+export const insertJournalHeaderSchema = createInsertSchema(journalHeaders).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertJournalLineSchema = createInsertSchema(journalLines).omit({ id: true, createdAt: true });
+export const insertLedgerBalanceSchema = createInsertSchema(ledgerBalances).omit({ id: true, updatedAt: true });
 export const insertBudgetSchema = createInsertSchema(budgets).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertBankStatementSchema = createInsertSchema(bankStatements).omit({ id: true, createdAt: true });
 export const insertBankTransactionSchema = createInsertSchema(bankTransactions).omit({ id: true, createdAt: true });
@@ -555,6 +587,8 @@ export type JournalHeader = typeof journalHeaders.$inferSelect;
 export type InsertJournalHeader = z.infer<typeof insertJournalHeaderSchema>;
 export type JournalLine = typeof journalLines.$inferSelect;
 export type InsertJournalLine = z.infer<typeof insertJournalLineSchema>;
+export type LedgerBalance = typeof ledgerBalances.$inferSelect;
+export type InsertLedgerBalance = z.infer<typeof insertLedgerBalanceSchema>;
 export type Budget = typeof budgets.$inferSelect;
 export type InsertBudget = z.infer<typeof insertBudgetSchema>;
 export type BankStatement = typeof bankStatements.$inferSelect;

@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { eq, desc, and } from "drizzle-orm";
+import { eq, desc, and, sql, gte, lte, between } from "drizzle-orm";
 import {
   users,
   chartOfAccounts,
@@ -15,6 +15,7 @@ import {
   paymentAllocations,
   journalHeaders,
   journalLines,
+  ledgerBalances,
   budgets,
   bankStatements,
   bankTransactions,
@@ -42,6 +43,10 @@ import {
   type InsertPayment,
   type JournalHeader,
   type InsertJournalHeader,
+  type JournalLine,
+  type InsertJournalLine,
+  type LedgerBalance,
+  type InsertLedgerBalance,
   type Budget,
   type InsertBudget,
   type BankTransaction,
@@ -118,6 +123,22 @@ export interface IStorage {
   getJournalById(id: number): Promise<JournalHeader | undefined>;
   createJournal(journal: InsertJournalHeader): Promise<JournalHeader>;
   updateJournal(id: number, journal: Partial<InsertJournalHeader>): Promise<JournalHeader>;
+  deleteJournal(id: number): Promise<void>;
+  
+  // Journal Lines
+  getJournalLines(journalId: number): Promise<JournalLine[]>;
+  createJournalLine(line: InsertJournalLine): Promise<JournalLine>;
+  createJournalLines(lines: InsertJournalLine[]): Promise<JournalLine[]>;
+  deleteJournalLines(journalId: number): Promise<void>;
+  
+  // Ledger Balances
+  getLedgerBalance(accountId: number, periodId: number): Promise<LedgerBalance | undefined>;
+  updateLedgerBalance(accountId: number, periodId: number, debit: string, credit: string): Promise<LedgerBalance>;
+  getTrialBalance(periodId?: number): Promise<Array<{ account: ChartOfAccount; debit: string; credit: string }>>;
+  
+  // Period Lock Check
+  getFiscalPeriodForDate(date: Date): Promise<FiscalPeriod | undefined>;
+  canPostToDate(date: Date): Promise<{ allowed: boolean; reason?: string; period?: FiscalPeriod }>;
   
   // Budgets
   getBudgets(): Promise<Budget[]>;
@@ -337,8 +358,126 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateJournal(id: number, journal: Partial<InsertJournalHeader>): Promise<JournalHeader> {
-    const [updated] = await db.update(journalHeaders).set(journal).where(eq(journalHeaders.id, id)).returning();
+    const [updated] = await db.update(journalHeaders).set({ ...journal, updatedAt: new Date() }).where(eq(journalHeaders.id, id)).returning();
     return updated;
+  }
+
+  async deleteJournal(id: number): Promise<void> {
+    await db.delete(journalLines).where(eq(journalLines.journalId, id));
+    await db.delete(journalHeaders).where(eq(journalHeaders.id, id));
+  }
+
+  // Journal Lines
+  async getJournalLines(journalId: number): Promise<JournalLine[]> {
+    return db.select().from(journalLines).where(eq(journalLines.journalId, journalId)).orderBy(journalLines.lineNumber);
+  }
+
+  async createJournalLine(line: InsertJournalLine): Promise<JournalLine> {
+    const [created] = await db.insert(journalLines).values(line).returning();
+    return created;
+  }
+
+  async createJournalLines(lines: InsertJournalLine[]): Promise<JournalLine[]> {
+    if (lines.length === 0) return [];
+    return db.insert(journalLines).values(lines).returning();
+  }
+
+  async deleteJournalLines(journalId: number): Promise<void> {
+    await db.delete(journalLines).where(eq(journalLines.journalId, journalId));
+  }
+
+  // Ledger Balances
+  async getLedgerBalance(accountId: number, periodId: number): Promise<LedgerBalance | undefined> {
+    const [balance] = await db.select().from(ledgerBalances)
+      .where(and(eq(ledgerBalances.accountId, accountId), eq(ledgerBalances.periodId, periodId)));
+    return balance;
+  }
+
+  async updateLedgerBalance(accountId: number, periodId: number, debit: string, credit: string): Promise<LedgerBalance> {
+    const existing = await this.getLedgerBalance(accountId, periodId);
+    if (existing) {
+      const newDebit = (parseFloat(existing.periodDebit || "0") + parseFloat(debit)).toFixed(2);
+      const newCredit = (parseFloat(existing.periodCredit || "0") + parseFloat(credit)).toFixed(2);
+      const closingDebit = (parseFloat(existing.openingDebit || "0") + parseFloat(newDebit)).toFixed(2);
+      const closingCredit = (parseFloat(existing.openingCredit || "0") + parseFloat(newCredit)).toFixed(2);
+      const [updated] = await db.update(ledgerBalances)
+        .set({ periodDebit: newDebit, periodCredit: newCredit, closingDebit, closingCredit, updatedAt: new Date() })
+        .where(eq(ledgerBalances.id, existing.id))
+        .returning();
+      return updated;
+    } else {
+      const [created] = await db.insert(ledgerBalances).values({
+        accountId,
+        periodId,
+        openingDebit: "0",
+        openingCredit: "0",
+        periodDebit: debit,
+        periodCredit: credit,
+        closingDebit: debit,
+        closingCredit: credit,
+      }).returning();
+      return created;
+    }
+  }
+
+  async getTrialBalance(periodId?: number): Promise<Array<{ account: ChartOfAccount; debit: string; credit: string }>> {
+    const accounts = await this.getChartOfAccounts();
+    const result: Array<{ account: ChartOfAccount; debit: string; credit: string }> = [];
+    
+    for (const account of accounts) {
+      if (!account.isActive) continue;
+      
+      let totalDebit = "0";
+      let totalCredit = "0";
+      
+      if (periodId) {
+        const balance = await this.getLedgerBalance(account.id, periodId);
+        if (balance) {
+          totalDebit = balance.closingDebit || "0";
+          totalCredit = balance.closingCredit || "0";
+        }
+      } else {
+        const balances = await db.select().from(ledgerBalances).where(eq(ledgerBalances.accountId, account.id));
+        for (const b of balances) {
+          totalDebit = (parseFloat(totalDebit) + parseFloat(b.closingDebit || "0")).toFixed(2);
+          totalCredit = (parseFloat(totalCredit) + parseFloat(b.closingCredit || "0")).toFixed(2);
+        }
+      }
+      
+      if (parseFloat(totalDebit) !== 0 || parseFloat(totalCredit) !== 0) {
+        result.push({ account, debit: totalDebit, credit: totalCredit });
+      }
+    }
+    
+    return result;
+  }
+
+  // Period Lock Check
+  async getFiscalPeriodForDate(date: Date): Promise<FiscalPeriod | undefined> {
+    const [period] = await db.select().from(fiscalPeriods)
+      .where(and(
+        lte(fiscalPeriods.startDate, date),
+        gte(fiscalPeriods.endDate, date)
+      ));
+    return period;
+  }
+
+  async canPostToDate(date: Date): Promise<{ allowed: boolean; reason?: string; period?: FiscalPeriod }> {
+    const period = await this.getFiscalPeriodForDate(date);
+    
+    if (!period) {
+      return { allowed: true };
+    }
+    
+    if (period.status === "hard_close") {
+      return { allowed: false, reason: "Period is hard closed. No transactions allowed.", period };
+    }
+    
+    if (period.status === "soft_close" && !period.allowPostingAfterSoftClose) {
+      return { allowed: false, reason: "Period is soft closed and posting is disabled.", period };
+    }
+    
+    return { allowed: true, period };
   }
 
   // Budgets
