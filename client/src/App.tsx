@@ -9,7 +9,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { useAuth } from "@/hooks/use-auth";
 
-import Landing from "@/pages/landing";
+import LoginPage from "@/pages/login";
 import Home from "@/pages/home";
 import Dashboard from "@/pages/dashboard";
 import AccountsPayable from "@/pages/accounts-payable";
@@ -64,12 +64,8 @@ function Router() {
     );
   }
 
-  if (!isAuthenticated && location !== "/") {
-    return <Landing />;
-  }
-
   if (!isAuthenticated) {
-    return <Landing />;
+    return <LoginPage />;
   }
 
   return (

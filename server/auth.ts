@@ -1,0 +1,239 @@
+import { Express, Request, Response, NextFunction, RequestHandler } from "express";
+import session from "express-session";
+import connectPg from "connect-pg-simple";
+import bcrypt from "bcryptjs";
+import { db } from "./db";
+import { users, sessions, ROLE_PERMISSIONS, type RoleName } from "@shared/schema";
+import { eq } from "drizzle-orm";
+
+declare module "express-session" {
+  interface SessionData {
+    userId: string;
+    username: string;
+    roleId: number | null;
+    roleName: RoleName | null;
+  }
+}
+
+export function setupSession(app: Express) {
+  const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
+  const pgStore = connectPg(session);
+  const sessionStore = new pgStore({
+    conString: process.env.DATABASE_URL,
+    createTableIfMissing: false,
+    ttl: sessionTtl,
+    tableName: "sessions",
+  });
+
+  app.set("trust proxy", 1);
+  app.use(
+    session({
+      secret: process.env.SESSION_SECRET!,
+      store: sessionStore,
+      resave: false,
+      saveUninitialized: false,
+      cookie: {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        maxAge: sessionTtl,
+      },
+    })
+  );
+}
+
+// Get role name from role ID
+async function getRoleName(roleId: number | null): Promise<RoleName | null> {
+  if (!roleId) return null;
+  const roleNames: RoleName[] = [
+    "finance_admin",
+    "finance_approver", 
+    "project_owner",
+    "sales_crm_owner",
+    "leadership",
+    "investor",
+    "platform_admin",
+    "employee",
+  ];
+  return roleNames[roleId - 1] || null;
+}
+
+// Check if user has specific permission
+export function hasPermission(roleName: RoleName | null, permission: string): boolean {
+  if (!roleName) return false;
+  const permissions = ROLE_PERMISSIONS[roleName] as readonly string[];
+  return permissions.includes(permission);
+}
+
+// Middleware to check authentication
+export const isAuthenticated: RequestHandler = (req, res, next) => {
+  if (req.session.userId) {
+    return next();
+  }
+  res.status(401).json({ message: "Not authenticated" });
+};
+
+// Middleware to require specific permission
+export function requirePermission(permission: string): RequestHandler {
+  return (req, res, next) => {
+    if (!req.session.userId) {
+      return res.status(401).json({ message: "Not authenticated" });
+    }
+    if (!hasPermission(req.session.roleName || null, permission)) {
+      return res.status(403).json({ message: "Insufficient permissions" });
+    }
+    next();
+  };
+}
+
+export function registerAuthRoutes(app: Express) {
+  // Get current user
+  app.get("/api/auth/user", async (req: Request, res: Response) => {
+    if (!req.session.userId) {
+      return res.status(401).json({ message: "Not authenticated" });
+    }
+
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, req.session.userId));
+
+    if (!user) {
+      req.session.destroy(() => {});
+      return res.status(401).json({ message: "User not found" });
+    }
+
+    const roleName = await getRoleName(user.roleId);
+    const permissions = roleName ? ROLE_PERMISSIONS[roleName] : [];
+
+    res.json({
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      roleId: user.roleId,
+      roleName,
+      permissions,
+    });
+  });
+
+  // Login
+  app.post("/api/auth/login", async (req: Request, res: Response) => {
+    const { username, password } = req.body;
+
+    if (!username || !password) {
+      return res.status(400).json({ message: "Username and password required" });
+    }
+
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.username, username));
+
+    if (!user) {
+      return res.status(401).json({ message: "Invalid credentials" });
+    }
+
+    const isValid = await bcrypt.compare(password, user.password);
+    if (!isValid) {
+      return res.status(401).json({ message: "Invalid credentials" });
+    }
+
+    const roleName = await getRoleName(user.roleId);
+    const permissions = roleName ? ROLE_PERMISSIONS[roleName] : [];
+
+    req.session.userId = user.id;
+    req.session.username = user.username;
+    req.session.roleId = user.roleId;
+    req.session.roleName = roleName;
+
+    res.json({
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      roleId: user.roleId,
+      roleName,
+      permissions,
+    });
+  });
+
+  // Register
+  app.post("/api/auth/register", async (req: Request, res: Response) => {
+    const { username, email, password, firstName, lastName, roleId } = req.body;
+
+    if (!username || !password) {
+      return res.status(400).json({ message: "Username and password required" });
+    }
+
+    // Check if username exists
+    const [existing] = await db
+      .select()
+      .from(users)
+      .where(eq(users.username, username));
+
+    if (existing) {
+      return res.status(400).json({ message: "Username already exists" });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    const [user] = await db
+      .insert(users)
+      .values({
+        username,
+        email: email || null,
+        password: hashedPassword,
+        firstName: firstName || null,
+        lastName: lastName || null,
+        roleId: roleId || 8, // Default to Employee role
+      })
+      .returning();
+
+    const roleName = await getRoleName(user.roleId);
+    const permissions = roleName ? ROLE_PERMISSIONS[roleName] : [];
+
+    req.session.userId = user.id;
+    req.session.username = user.username;
+    req.session.roleId = user.roleId;
+    req.session.roleName = roleName;
+
+    res.json({
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      roleId: user.roleId,
+      roleName,
+      permissions,
+    });
+  });
+
+  // Logout
+  app.post("/api/auth/logout", (req: Request, res: Response) => {
+    req.session.destroy((err) => {
+      if (err) {
+        return res.status(500).json({ message: "Logout failed" });
+      }
+      res.clearCookie("connect.sid");
+      res.json({ message: "Logged out successfully" });
+    });
+  });
+
+  // Get available roles
+  app.get("/api/auth/roles", (req: Request, res: Response) => {
+    const roles = [
+      { id: 1, name: "finance_admin", displayName: "Finance Admin/Controller" },
+      { id: 2, name: "finance_approver", displayName: "Finance Approver" },
+      { id: 3, name: "project_owner", displayName: "Project Owner/Delivery Manager" },
+      { id: 4, name: "sales_crm_owner", displayName: "Sales/CRM Owner" },
+      { id: 5, name: "leadership", displayName: "Leadership" },
+      { id: 6, name: "investor", displayName: "Investor" },
+      { id: 7, name: "platform_admin", displayName: "Platform Admin" },
+      { id: 8, name: "employee", displayName: "Employee" },
+    ];
+    res.json(roles);
+  });
+}

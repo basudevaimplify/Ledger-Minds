@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { setupAuth, isAuthenticated } from "./replit_integrations/auth";
+import { setupSession, registerAuthRoutes, isAuthenticated, requirePermission } from "./auth";
 import OpenAI from "openai";
 import { z } from "zod";
 import {
@@ -47,17 +47,9 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // Set up auth
-  await setupAuth(app);
-
-  // Auth routes
-  app.get("/api/auth/user", (req: Request, res: Response) => {
-    if (req.isAuthenticated()) {
-      res.json(req.user);
-    } else {
-      res.status(401).json({ message: "Not authenticated" });
-    }
-  });
+  // Set up session and auth routes
+  setupSession(app);
+  registerAuthRoutes(app);
 
   // Dashboard stats
   app.get("/api/dashboard/stats", isAuthenticated, async (req: Request, res: Response) => {
@@ -132,7 +124,7 @@ export async function registerRoutes(
       const validatedData = insertChartOfAccountsSchema.parse(req.body);
       const account = await storage.createAccount(validatedData);
       await storage.createAuditLog({
-        userId: (req.user as any)?.id,
+        userId: req.session.userId,
         action: "create_account",
         entityType: "chart_of_accounts",
         entityId: account.id,
@@ -158,7 +150,7 @@ export async function registerRoutes(
       const validatedData = insertCustomerSchema.parse(req.body);
       const customer = await storage.createCustomer(validatedData);
       await storage.createAuditLog({
-        userId: (req.user as any)?.id,
+        userId: req.session.userId,
         action: "create_customer",
         entityType: "customer",
         entityId: customer.id,
@@ -176,7 +168,7 @@ export async function registerRoutes(
   app.patch("/api/customers/:id", isAuthenticated, async (req: Request, res: Response) => {
     const customer = await storage.updateCustomer(parseInt(req.params.id), req.body);
     await storage.createAuditLog({
-      userId: (req.user as any)?.id,
+      userId: req.session.userId,
       action: "update_customer",
       entityType: "customer",
       entityId: parseInt(req.params.id),
@@ -196,7 +188,7 @@ export async function registerRoutes(
       const validatedData = insertVendorSchema.parse(req.body);
       const vendor = await storage.createVendor(validatedData);
       await storage.createAuditLog({
-        userId: (req.user as any)?.id,
+        userId: req.session.userId,
         action: "create_vendor",
         entityType: "vendor",
         entityId: vendor.id,
@@ -214,7 +206,7 @@ export async function registerRoutes(
   app.patch("/api/vendors/:id", isAuthenticated, async (req: Request, res: Response) => {
     const vendor = await storage.updateVendor(parseInt(req.params.id), req.body);
     await storage.createAuditLog({
-      userId: (req.user as any)?.id,
+      userId: req.session.userId,
       action: "update_vendor",
       entityType: "vendor",
       entityId: parseInt(req.params.id),
@@ -243,11 +235,11 @@ export async function registerRoutes(
     try {
       const validatedData = insertVendorBillSchema.parse({
         ...req.body,
-        createdBy: (req.user as any)?.id,
+        createdBy: req.session.userId,
       });
       const bill = await storage.createVendorBill(validatedData);
       await storage.createAuditLog({
-        userId: (req.user as any)?.id,
+        userId: req.session.userId,
         action: "create_vendor_bill",
         entityType: "vendor_bill",
         entityId: bill.id,
@@ -265,7 +257,7 @@ export async function registerRoutes(
   app.patch("/api/vendor-bills/:id", isAuthenticated, async (req: Request, res: Response) => {
     const bill = await storage.updateVendorBill(parseInt(req.params.id), req.body);
     await storage.createAuditLog({
-      userId: (req.user as any)?.id,
+      userId: req.session.userId,
       action: "update_vendor_bill",
       entityType: "vendor_bill",
       entityId: parseInt(req.params.id),
@@ -294,11 +286,11 @@ export async function registerRoutes(
     try {
       const validatedData = insertInvoiceSchema.parse({
         ...req.body,
-        createdBy: (req.user as any)?.id,
+        createdBy: req.session.userId,
       });
       const invoice = await storage.createInvoice(validatedData);
       await storage.createAuditLog({
-        userId: (req.user as any)?.id,
+        userId: req.session.userId,
         action: "create_invoice",
         entityType: "invoice",
         entityId: invoice.id,
@@ -316,7 +308,7 @@ export async function registerRoutes(
   app.patch("/api/invoices/:id", isAuthenticated, async (req: Request, res: Response) => {
     const invoice = await storage.updateInvoice(parseInt(req.params.id), req.body);
     await storage.createAuditLog({
-      userId: (req.user as any)?.id,
+      userId: req.session.userId,
       action: "update_invoice",
       entityType: "invoice",
       entityId: parseInt(req.params.id),
@@ -347,11 +339,11 @@ export async function registerRoutes(
     try {
       const validatedData = insertPaymentSchema.parse({
         ...req.body,
-        createdBy: (req.user as any)?.id,
+        createdBy: req.session.userId,
       });
       const payment = await storage.createPayment(validatedData);
       await storage.createAuditLog({
-        userId: (req.user as any)?.id,
+        userId: req.session.userId,
         action: "create_payment",
         entityType: "payment",
         entityId: payment.id,
@@ -386,11 +378,11 @@ export async function registerRoutes(
     try {
       const validatedData = insertJournalHeaderSchema.parse({
         ...req.body,
-        createdBy: (req.user as any)?.id,
+        createdBy: req.session.userId,
       });
       const journal = await storage.createJournal(validatedData);
       await storage.createAuditLog({
-        userId: (req.user as any)?.id,
+        userId: req.session.userId,
         action: "create_journal",
         entityType: "journal",
         entityId: journal.id,
@@ -415,11 +407,11 @@ export async function registerRoutes(
     try {
       const validatedData = insertBudgetSchema.parse({
         ...req.body,
-        createdBy: (req.user as any)?.id,
+        createdBy: req.session.userId,
       });
       const budget = await storage.createBudget(validatedData);
       await storage.createAuditLog({
-        userId: (req.user as any)?.id,
+        userId: req.session.userId,
         action: "create_budget",
         entityType: "budget",
         entityId: budget.id,
@@ -461,11 +453,11 @@ export async function registerRoutes(
   app.post("/api/approvals/:id/approve", isAuthenticated, async (req: Request, res: Response) => {
     const approval = await storage.updateApprovalRequest(parseInt(req.params.id), {
       status: "approved",
-      approverId: (req.user as any)?.id,
+      approverId: req.session.userId,
       approvedAt: new Date(),
     });
     await storage.createAuditLog({
-      userId: (req.user as any)?.id,
+      userId: req.session.userId,
       action: "approve_request",
       entityType: "approval_request",
       entityId: parseInt(req.params.id),
@@ -476,12 +468,12 @@ export async function registerRoutes(
   app.post("/api/approvals/:id/reject", isAuthenticated, async (req: Request, res: Response) => {
     const approval = await storage.updateApprovalRequest(parseInt(req.params.id), {
       status: "rejected",
-      approverId: (req.user as any)?.id,
+      approverId: req.session.userId,
       approvedAt: new Date(),
       comments: req.body.comments,
     });
     await storage.createAuditLog({
-      userId: (req.user as any)?.id,
+      userId: req.session.userId,
       action: "reject_request",
       entityType: "approval_request",
       entityId: parseInt(req.params.id),
@@ -513,13 +505,13 @@ export async function registerRoutes(
 
   // Finance Chat with AI
   app.get("/api/finance-chat", isAuthenticated, async (req: Request, res: Response) => {
-    const userId = (req.user as any)?.claims?.sub || (req.user as any)?.id;
+    const userId = req.session.userId!;
     const messages = await storage.getFinanceChatMessages(userId);
     res.json(messages);
   });
 
   app.post("/api/finance-chat", isAuthenticated, async (req: Request, res: Response) => {
-    const userId = (req.user as any)?.claims?.sub || (req.user as any)?.id;
+    const userId = req.session.userId!;
 
     const { content } = req.body;
 
@@ -537,7 +529,7 @@ export async function registerRoutes(
 
     try {
       // Get previous messages for context
-      const history = await storage.getFinanceChatMessages(userId);
+      const history = await storage.getFinanceChatMessages(userId!);
       const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
         { role: "system", content: FINANCE_SYSTEM_PROMPT },
         ...history.slice(-10).map(m => ({
@@ -566,7 +558,7 @@ export async function registerRoutes(
 
       // Save assistant response
       await storage.createFinanceChatMessage({
-        userId,
+        userId: userId!,
         role: "assistant",
         content: fullResponse,
       });
@@ -582,7 +574,7 @@ export async function registerRoutes(
 
   // Execute finance action from chat
   app.post("/api/finance-chat/execute", isAuthenticated, async (req: Request, res: Response) => {
-    const userId = (req.user as any)?.id;
+    const userId = req.session.userId;
     const { actionType, actionData } = req.body;
 
     await storage.createAuditLog({
