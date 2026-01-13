@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "../lib/queryClient";
+import { apiRequest, getQueryFn } from "../lib/queryClient";
 
 type RoleName = "finance_admin" | "finance_approver" | "project_owner" | "sales_crm_owner" | "leadership" | "investor" | "platform_admin" | "employee";
 
@@ -39,6 +39,7 @@ export function useAuth(): AuthState {
 
   const { data: user, isLoading } = useQuery<User | null>({
     queryKey: ["/api/auth/user"],
+    queryFn: getQueryFn<User | null>({ on401: "returnNull" }),
     retry: false,
     staleTime: 5 * 60 * 1000,
   });
