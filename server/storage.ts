@@ -1,38 +1,380 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
-
-// modify the interface with any CRUD methods
-// you might need
+import { db } from "./db";
+import { eq, desc, and } from "drizzle-orm";
+import {
+  users,
+  chartOfAccounts,
+  costCenters,
+  taxCodes,
+  customers,
+  vendors,
+  documents,
+  vendorBills,
+  invoices,
+  lineItems,
+  payments,
+  paymentAllocations,
+  journalHeaders,
+  journalLines,
+  budgets,
+  bankStatements,
+  bankTransactions,
+  closeCycles,
+  closeTasks,
+  closeEvidence,
+  approvalRequests,
+  auditLogs,
+  financeChatMessages,
+  roles,
+  userRoles,
+  type User,
+  type InsertUser,
+  type ChartOfAccount,
+  type InsertChartOfAccount,
+  type Customer,
+  type InsertCustomer,
+  type Vendor,
+  type InsertVendor,
+  type VendorBill,
+  type InsertVendorBill,
+  type Invoice,
+  type InsertInvoice,
+  type Payment,
+  type InsertPayment,
+  type JournalHeader,
+  type InsertJournalHeader,
+  type Budget,
+  type InsertBudget,
+  type BankTransaction,
+  type InsertBankTransaction,
+  type CloseCycle,
+  type InsertCloseCycle,
+  type CloseTask,
+  type InsertCloseTask,
+  type ApprovalRequest,
+  type InsertApprovalRequest,
+  type AuditLog,
+  type InsertAuditLog,
+  type FinanceChatMessage,
+  type InsertFinanceChatMessage,
+  type Document,
+  type InsertDocument,
+} from "@shared/schema";
 
 export interface IStorage {
+  // Users
   getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  upsertUser(user: InsertUser): Promise<User>;
+  
+  // Chart of Accounts
+  getChartOfAccounts(): Promise<ChartOfAccount[]>;
+  getAccountById(id: number): Promise<ChartOfAccount | undefined>;
+  createAccount(account: InsertChartOfAccount): Promise<ChartOfAccount>;
+  updateAccount(id: number, account: Partial<InsertChartOfAccount>): Promise<ChartOfAccount>;
+  
+  // Customers
+  getCustomers(): Promise<Customer[]>;
+  getCustomerById(id: number): Promise<Customer | undefined>;
+  createCustomer(customer: InsertCustomer): Promise<Customer>;
+  updateCustomer(id: number, customer: Partial<InsertCustomer>): Promise<Customer>;
+  
+  // Vendors
+  getVendors(): Promise<Vendor[]>;
+  getVendorById(id: number): Promise<Vendor | undefined>;
+  createVendor(vendor: InsertVendor): Promise<Vendor>;
+  updateVendor(id: number, vendor: Partial<InsertVendor>): Promise<Vendor>;
+  
+  // Vendor Bills
+  getVendorBills(): Promise<VendorBill[]>;
+  getVendorBillById(id: number): Promise<VendorBill | undefined>;
+  createVendorBill(bill: InsertVendorBill): Promise<VendorBill>;
+  updateVendorBill(id: number, bill: Partial<InsertVendorBill>): Promise<VendorBill>;
+  
+  // Invoices
+  getInvoices(): Promise<Invoice[]>;
+  getInvoiceById(id: number): Promise<Invoice | undefined>;
+  createInvoice(invoice: InsertInvoice): Promise<Invoice>;
+  updateInvoice(id: number, invoice: Partial<InsertInvoice>): Promise<Invoice>;
+  
+  // Payments
+  getPayments(): Promise<Payment[]>;
+  getPaymentById(id: number): Promise<Payment | undefined>;
+  createPayment(payment: InsertPayment): Promise<Payment>;
+  
+  // Journals
+  getJournals(): Promise<JournalHeader[]>;
+  getJournalById(id: number): Promise<JournalHeader | undefined>;
+  createJournal(journal: InsertJournalHeader): Promise<JournalHeader>;
+  updateJournal(id: number, journal: Partial<InsertJournalHeader>): Promise<JournalHeader>;
+  
+  // Budgets
+  getBudgets(): Promise<Budget[]>;
+  getBudgetById(id: number): Promise<Budget | undefined>;
+  createBudget(budget: InsertBudget): Promise<Budget>;
+  updateBudget(id: number, budget: Partial<InsertBudget>): Promise<Budget>;
+  
+  // Bank Transactions
+  getBankTransactions(): Promise<BankTransaction[]>;
+  
+  // Close Cycles
+  getCloseCycles(): Promise<CloseCycle[]>;
+  getCloseTasks(cycleId?: number): Promise<CloseTask[]>;
+  
+  // Approvals
+  getApprovalRequests(): Promise<ApprovalRequest[]>;
+  createApprovalRequest(request: InsertApprovalRequest): Promise<ApprovalRequest>;
+  updateApprovalRequest(id: number, request: Partial<InsertApprovalRequest>): Promise<ApprovalRequest>;
+  
+  // Audit Logs
+  getAuditLogs(): Promise<AuditLog[]>;
+  createAuditLog(log: InsertAuditLog): Promise<AuditLog>;
+  
+  // Documents
+  getDocuments(): Promise<Document[]>;
+  createDocument(doc: InsertDocument): Promise<Document>;
+  
+  // Finance Chat
+  getFinanceChatMessages(userId: string): Promise<FinanceChatMessage[]>;
+  createFinanceChatMessage(message: InsertFinanceChatMessage): Promise<FinanceChatMessage>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-
-  constructor() {
-    this.users = new Map();
-  }
-
+export class DatabaseStorage implements IStorage {
+  // Users
   async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
-  }
-
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
-  }
-
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
+    const [user] = await db.select().from(users).where(eq(users.id, id));
     return user;
   }
+
+  async upsertUser(userData: InsertUser): Promise<User> {
+    const [user] = await db
+      .insert(users)
+      .values(userData)
+      .onConflictDoUpdate({
+        target: users.id,
+        set: {
+          ...userData,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return user;
+  }
+
+  // Chart of Accounts
+  async getChartOfAccounts(): Promise<ChartOfAccount[]> {
+    return db.select().from(chartOfAccounts).orderBy(chartOfAccounts.code);
+  }
+
+  async getAccountById(id: number): Promise<ChartOfAccount | undefined> {
+    const [account] = await db.select().from(chartOfAccounts).where(eq(chartOfAccounts.id, id));
+    return account;
+  }
+
+  async createAccount(account: InsertChartOfAccount): Promise<ChartOfAccount> {
+    const [created] = await db.insert(chartOfAccounts).values(account).returning();
+    return created;
+  }
+
+  async updateAccount(id: number, account: Partial<InsertChartOfAccount>): Promise<ChartOfAccount> {
+    const [updated] = await db.update(chartOfAccounts).set(account).where(eq(chartOfAccounts.id, id)).returning();
+    return updated;
+  }
+
+  // Customers
+  async getCustomers(): Promise<Customer[]> {
+    return db.select().from(customers).orderBy(customers.name);
+  }
+
+  async getCustomerById(id: number): Promise<Customer | undefined> {
+    const [customer] = await db.select().from(customers).where(eq(customers.id, id));
+    return customer;
+  }
+
+  async createCustomer(customer: InsertCustomer): Promise<Customer> {
+    const [created] = await db.insert(customers).values(customer).returning();
+    return created;
+  }
+
+  async updateCustomer(id: number, customer: Partial<InsertCustomer>): Promise<Customer> {
+    const [updated] = await db.update(customers).set(customer).where(eq(customers.id, id)).returning();
+    return updated;
+  }
+
+  // Vendors
+  async getVendors(): Promise<Vendor[]> {
+    return db.select().from(vendors).orderBy(vendors.name);
+  }
+
+  async getVendorById(id: number): Promise<Vendor | undefined> {
+    const [vendor] = await db.select().from(vendors).where(eq(vendors.id, id));
+    return vendor;
+  }
+
+  async createVendor(vendor: InsertVendor): Promise<Vendor> {
+    const [created] = await db.insert(vendors).values(vendor).returning();
+    return created;
+  }
+
+  async updateVendor(id: number, vendor: Partial<InsertVendor>): Promise<Vendor> {
+    const [updated] = await db.update(vendors).set(vendor).where(eq(vendors.id, id)).returning();
+    return updated;
+  }
+
+  // Vendor Bills
+  async getVendorBills(): Promise<VendorBill[]> {
+    return db.select().from(vendorBills).orderBy(desc(vendorBills.createdAt));
+  }
+
+  async getVendorBillById(id: number): Promise<VendorBill | undefined> {
+    const [bill] = await db.select().from(vendorBills).where(eq(vendorBills.id, id));
+    return bill;
+  }
+
+  async createVendorBill(bill: InsertVendorBill): Promise<VendorBill> {
+    const [created] = await db.insert(vendorBills).values(bill).returning();
+    return created;
+  }
+
+  async updateVendorBill(id: number, bill: Partial<InsertVendorBill>): Promise<VendorBill> {
+    const [updated] = await db.update(vendorBills).set(bill).where(eq(vendorBills.id, id)).returning();
+    return updated;
+  }
+
+  // Invoices
+  async getInvoices(): Promise<Invoice[]> {
+    return db.select().from(invoices).orderBy(desc(invoices.createdAt));
+  }
+
+  async getInvoiceById(id: number): Promise<Invoice | undefined> {
+    const [invoice] = await db.select().from(invoices).where(eq(invoices.id, id));
+    return invoice;
+  }
+
+  async createInvoice(invoice: InsertInvoice): Promise<Invoice> {
+    const [created] = await db.insert(invoices).values(invoice).returning();
+    return created;
+  }
+
+  async updateInvoice(id: number, invoice: Partial<InsertInvoice>): Promise<Invoice> {
+    const [updated] = await db.update(invoices).set(invoice).where(eq(invoices.id, id)).returning();
+    return updated;
+  }
+
+  // Payments
+  async getPayments(): Promise<Payment[]> {
+    return db.select().from(payments).orderBy(desc(payments.createdAt));
+  }
+
+  async getPaymentById(id: number): Promise<Payment | undefined> {
+    const [payment] = await db.select().from(payments).where(eq(payments.id, id));
+    return payment;
+  }
+
+  async createPayment(payment: InsertPayment): Promise<Payment> {
+    const [created] = await db.insert(payments).values(payment).returning();
+    return created;
+  }
+
+  // Journals
+  async getJournals(): Promise<JournalHeader[]> {
+    return db.select().from(journalHeaders).orderBy(desc(journalHeaders.createdAt));
+  }
+
+  async getJournalById(id: number): Promise<JournalHeader | undefined> {
+    const [journal] = await db.select().from(journalHeaders).where(eq(journalHeaders.id, id));
+    return journal;
+  }
+
+  async createJournal(journal: InsertJournalHeader): Promise<JournalHeader> {
+    const [created] = await db.insert(journalHeaders).values(journal).returning();
+    return created;
+  }
+
+  async updateJournal(id: number, journal: Partial<InsertJournalHeader>): Promise<JournalHeader> {
+    const [updated] = await db.update(journalHeaders).set(journal).where(eq(journalHeaders.id, id)).returning();
+    return updated;
+  }
+
+  // Budgets
+  async getBudgets(): Promise<Budget[]> {
+    return db.select().from(budgets).orderBy(budgets.name);
+  }
+
+  async getBudgetById(id: number): Promise<Budget | undefined> {
+    const [budget] = await db.select().from(budgets).where(eq(budgets.id, id));
+    return budget;
+  }
+
+  async createBudget(budget: InsertBudget): Promise<Budget> {
+    const [created] = await db.insert(budgets).values(budget).returning();
+    return created;
+  }
+
+  async updateBudget(id: number, budget: Partial<InsertBudget>): Promise<Budget> {
+    const [updated] = await db.update(budgets).set(budget).where(eq(budgets.id, id)).returning();
+    return updated;
+  }
+
+  // Bank Transactions
+  async getBankTransactions(): Promise<BankTransaction[]> {
+    return db.select().from(bankTransactions).orderBy(desc(bankTransactions.transactionDate));
+  }
+
+  // Close Cycles
+  async getCloseCycles(): Promise<CloseCycle[]> {
+    return db.select().from(closeCycles).orderBy(desc(closeCycles.periodStart));
+  }
+
+  async getCloseTasks(cycleId?: number): Promise<CloseTask[]> {
+    if (cycleId) {
+      return db.select().from(closeTasks).where(eq(closeTasks.cycleId, cycleId)).orderBy(closeTasks.order);
+    }
+    return db.select().from(closeTasks).orderBy(closeTasks.order);
+  }
+
+  // Approvals
+  async getApprovalRequests(): Promise<ApprovalRequest[]> {
+    return db.select().from(approvalRequests).orderBy(desc(approvalRequests.requestedAt));
+  }
+
+  async createApprovalRequest(request: InsertApprovalRequest): Promise<ApprovalRequest> {
+    const [created] = await db.insert(approvalRequests).values(request).returning();
+    return created;
+  }
+
+  async updateApprovalRequest(id: number, request: Partial<InsertApprovalRequest>): Promise<ApprovalRequest> {
+    const [updated] = await db.update(approvalRequests).set(request).where(eq(approvalRequests.id, id)).returning();
+    return updated;
+  }
+
+  // Audit Logs
+  async getAuditLogs(): Promise<AuditLog[]> {
+    return db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(500);
+  }
+
+  async createAuditLog(log: InsertAuditLog): Promise<AuditLog> {
+    const [created] = await db.insert(auditLogs).values(log).returning();
+    return created;
+  }
+
+  // Documents
+  async getDocuments(): Promise<Document[]> {
+    return db.select().from(documents).orderBy(desc(documents.createdAt));
+  }
+
+  async createDocument(doc: InsertDocument): Promise<Document> {
+    const [created] = await db.insert(documents).values(doc).returning();
+    return created;
+  }
+
+  // Finance Chat
+  async getFinanceChatMessages(userId: string): Promise<FinanceChatMessage[]> {
+    return db.select().from(financeChatMessages).where(eq(financeChatMessages.userId, userId)).orderBy(financeChatMessages.createdAt);
+  }
+
+  async createFinanceChatMessage(message: InsertFinanceChatMessage): Promise<FinanceChatMessage> {
+    const [created] = await db.insert(financeChatMessages).values(message).returning();
+    return created;
+  }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();

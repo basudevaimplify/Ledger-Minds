@@ -1,18 +1,461 @@
-import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
+import { sql, relations } from "drizzle-orm";
+import { pgTable, text, varchar, serial, integer, decimal, timestamp, boolean, jsonb, index } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
-export const users = pgTable("users", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+// Re-export auth models
+export * from "./models/auth";
+export * from "./models/chat";
+
+// ============================================
+// RBAC - Roles and Permissions
+// ============================================
+export const roles = pgTable("roles", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  description: text("description"),
+  permissions: jsonb("permissions").$type<string[]>().default([]),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+export const userRoles = pgTable("user_roles", {
+  id: serial("id").primaryKey(),
+  userId: varchar("user_id").notNull(),
+  roleId: integer("role_id").notNull().references(() => roles.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
+// ============================================
+// Chart of Accounts
+// ============================================
+export const chartOfAccounts = pgTable("chart_of_accounts", {
+  id: serial("id").primaryKey(),
+  code: varchar("code", { length: 20 }).notNull().unique(),
+  name: text("name").notNull(),
+  type: text("type").notNull(), // asset, liability, equity, revenue, expense
+  parentId: integer("parent_id"),
+  description: text("description"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Cost Centers / Departments
+// ============================================
+export const costCenters = pgTable("cost_centers", {
+  id: serial("id").primaryKey(),
+  code: varchar("code", { length: 20 }).notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description"),
+  managerId: varchar("manager_id"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Tax Codes
+// ============================================
+export const taxCodes = pgTable("tax_codes", {
+  id: serial("id").primaryKey(),
+  code: varchar("code", { length: 20 }).notNull().unique(),
+  name: text("name").notNull(),
+  rate: decimal("rate", { precision: 5, scale: 2 }).notNull(),
+  description: text("description"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Customers (AR)
+// ============================================
+export const customers = pgTable("customers", {
+  id: serial("id").primaryKey(),
+  code: varchar("code", { length: 20 }).notNull().unique(),
+  name: text("name").notNull(),
+  email: text("email"),
+  phone: text("phone"),
+  address: text("address"),
+  taxId: text("tax_id"),
+  paymentTerms: integer("payment_terms").default(30),
+  creditLimit: decimal("credit_limit", { precision: 15, scale: 2 }),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Vendors (AP)
+// ============================================
+export const vendors = pgTable("vendors", {
+  id: serial("id").primaryKey(),
+  code: varchar("code", { length: 20 }).notNull().unique(),
+  name: text("name").notNull(),
+  email: text("email"),
+  phone: text("phone"),
+  address: text("address"),
+  taxId: text("tax_id"),
+  paymentTerms: integer("payment_terms").default(30),
+  bankDetails: jsonb("bank_details"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Documents (uploaded files)
+// ============================================
+export const documents = pgTable("documents", {
+  id: serial("id").primaryKey(),
+  fileName: text("file_name").notNull(),
+  fileType: text("file_type").notNull(),
+  fileSize: integer("file_size"),
+  filePath: text("file_path"),
+  documentType: text("document_type"), // vendor_invoice, receipt, bank_statement, etc.
+  status: text("status").default("pending").notNull(), // pending, classified, extracted, reviewed
+  extractedData: jsonb("extracted_data"),
+  confidenceScore: decimal("confidence_score", { precision: 5, scale: 2 }),
+  uploadedBy: varchar("uploaded_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Vendor Bills (AP)
+// ============================================
+export const vendorBills = pgTable("vendor_bills", {
+  id: serial("id").primaryKey(),
+  billNumber: varchar("bill_number", { length: 50 }).notNull().unique(),
+  vendorId: integer("vendor_id").notNull().references(() => vendors.id),
+  documentId: integer("document_id").references(() => documents.id),
+  billDate: timestamp("bill_date").notNull(),
+  dueDate: timestamp("due_date").notNull(),
+  subtotal: decimal("subtotal", { precision: 15, scale: 2 }).notNull(),
+  taxAmount: decimal("tax_amount", { precision: 15, scale: 2 }).default("0"),
+  totalAmount: decimal("total_amount", { precision: 15, scale: 2 }).notNull(),
+  paidAmount: decimal("paid_amount", { precision: 15, scale: 2 }).default("0"),
+  status: text("status").default("draft").notNull(), // draft, approved, posted, paid, partially_paid
+  costCenterId: integer("cost_center_id").references(() => costCenters.id),
+  notes: text("notes"),
+  createdBy: varchar("created_by"),
+  approvedBy: varchar("approved_by"),
+  approvedAt: timestamp("approved_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Invoices (AR)
+// ============================================
+export const invoices = pgTable("invoices", {
+  id: serial("id").primaryKey(),
+  invoiceNumber: varchar("invoice_number", { length: 50 }).notNull().unique(),
+  customerId: integer("customer_id").notNull().references(() => customers.id),
+  invoiceDate: timestamp("invoice_date").notNull(),
+  dueDate: timestamp("due_date").notNull(),
+  subtotal: decimal("subtotal", { precision: 15, scale: 2 }).notNull(),
+  taxAmount: decimal("tax_amount", { precision: 15, scale: 2 }).default("0"),
+  totalAmount: decimal("total_amount", { precision: 15, scale: 2 }).notNull(),
+  paidAmount: decimal("paid_amount", { precision: 15, scale: 2 }).default("0"),
+  status: text("status").default("draft").notNull(), // draft, sent, paid, partially_paid, overdue
+  terms: text("terms"),
+  notes: text("notes"),
+  createdBy: varchar("created_by"),
+  approvedBy: varchar("approved_by"),
+  approvedAt: timestamp("approved_at"),
+  sentAt: timestamp("sent_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Invoice/Bill Line Items
+// ============================================
+export const lineItems = pgTable("line_items", {
+  id: serial("id").primaryKey(),
+  invoiceId: integer("invoice_id").references(() => invoices.id),
+  vendorBillId: integer("vendor_bill_id").references(() => vendorBills.id),
+  description: text("description").notNull(),
+  quantity: decimal("quantity", { precision: 10, scale: 2 }).default("1"),
+  unitPrice: decimal("unit_price", { precision: 15, scale: 2 }).notNull(),
+  amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+  accountId: integer("account_id").references(() => chartOfAccounts.id),
+  taxCodeId: integer("tax_code_id").references(() => taxCodes.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Payments
+// ============================================
+export const payments = pgTable("payments", {
+  id: serial("id").primaryKey(),
+  paymentNumber: varchar("payment_number", { length: 50 }).notNull().unique(),
+  paymentType: text("payment_type").notNull(), // incoming, outgoing
+  paymentDate: timestamp("payment_date").notNull(),
+  amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+  paymentMethod: text("payment_method"), // bank_transfer, check, cash, card
+  reference: text("reference"),
+  bankReference: text("bank_reference"),
+  vendorId: integer("vendor_id").references(() => vendors.id),
+  customerId: integer("customer_id").references(() => customers.id),
+  status: text("status").default("pending").notNull(), // pending, completed, failed
+  notes: text("notes"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Payment Allocations
+// ============================================
+export const paymentAllocations = pgTable("payment_allocations", {
+  id: serial("id").primaryKey(),
+  paymentId: integer("payment_id").notNull().references(() => payments.id),
+  invoiceId: integer("invoice_id").references(() => invoices.id),
+  vendorBillId: integer("vendor_bill_id").references(() => vendorBills.id),
+  amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Journal Entries
+// ============================================
+export const journalHeaders = pgTable("journal_headers", {
+  id: serial("id").primaryKey(),
+  journalNumber: varchar("journal_number", { length: 50 }).notNull().unique(),
+  journalDate: timestamp("journal_date").notNull(),
+  description: text("description"),
+  reference: text("reference"),
+  sourceType: text("source_type"), // manual, invoice, bill, payment
+  sourceId: integer("source_id"),
+  status: text("status").default("draft").notNull(), // draft, pending_review, approved, posted
+  periodId: integer("period_id"),
+  createdBy: varchar("created_by"),
+  approvedBy: varchar("approved_by"),
+  approvedAt: timestamp("approved_at"),
+  postedAt: timestamp("posted_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const journalLines = pgTable("journal_lines", {
+  id: serial("id").primaryKey(),
+  journalId: integer("journal_id").notNull().references(() => journalHeaders.id),
+  accountId: integer("account_id").notNull().references(() => chartOfAccounts.id),
+  debit: decimal("debit", { precision: 15, scale: 2 }).default("0"),
+  credit: decimal("credit", { precision: 15, scale: 2 }).default("0"),
+  description: text("description"),
+  costCenterId: integer("cost_center_id").references(() => costCenters.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Budgets
+// ============================================
+export const budgets = pgTable("budgets", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  periodStart: timestamp("period_start").notNull(),
+  periodEnd: timestamp("period_end").notNull(),
+  costCenterId: integer("cost_center_id").references(() => costCenters.id),
+  accountId: integer("account_id").references(() => chartOfAccounts.id),
+  budgetAmount: decimal("budget_amount", { precision: 15, scale: 2 }).notNull(),
+  actualAmount: decimal("actual_amount", { precision: 15, scale: 2 }).default("0"),
+  status: text("status").default("active").notNull(),
+  notes: text("notes"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Bank Statements & Transactions
+// ============================================
+export const bankStatements = pgTable("bank_statements", {
+  id: serial("id").primaryKey(),
+  bankName: text("bank_name").notNull(),
+  accountNumber: text("account_number"),
+  statementDate: timestamp("statement_date").notNull(),
+  openingBalance: decimal("opening_balance", { precision: 15, scale: 2 }),
+  closingBalance: decimal("closing_balance", { precision: 15, scale: 2 }),
+  documentId: integer("document_id").references(() => documents.id),
+  status: text("status").default("imported").notNull(), // imported, reconciling, reconciled
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const bankTransactions = pgTable("bank_transactions", {
+  id: serial("id").primaryKey(),
+  statementId: integer("statement_id").notNull().references(() => bankStatements.id),
+  transactionDate: timestamp("transaction_date").notNull(),
+  description: text("description"),
+  reference: text("reference"),
+  amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+  type: text("type").notNull(), // debit, credit
+  matchStatus: text("match_status").default("unmatched").notNull(), // unmatched, matched, exception
+  matchedPaymentId: integer("matched_payment_id").references(() => payments.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Period Close
+// ============================================
+export const closeCycles = pgTable("close_cycles", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  periodType: text("period_type").notNull(), // monthly, quarterly, annual
+  periodStart: timestamp("period_start").notNull(),
+  periodEnd: timestamp("period_end").notNull(),
+  status: text("status").default("open").notNull(), // open, in_progress, closed
+  closedAt: timestamp("closed_at"),
+  closedBy: varchar("closed_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const closeTasks = pgTable("close_tasks", {
+  id: serial("id").primaryKey(),
+  cycleId: integer("cycle_id").notNull().references(() => closeCycles.id),
+  name: text("name").notNull(),
+  description: text("description"),
+  assigneeId: varchar("assignee_id"),
+  dueDate: timestamp("due_date"),
+  status: text("status").default("pending").notNull(), // pending, in_progress, completed, blocked
+  order: integer("order").default(0),
+  dependsOnTaskId: integer("depends_on_task_id"),
+  completedAt: timestamp("completed_at"),
+  completedBy: varchar("completed_by"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const closeEvidence = pgTable("close_evidence", {
+  id: serial("id").primaryKey(),
+  taskId: integer("task_id").notNull().references(() => closeTasks.id),
+  documentId: integer("document_id").references(() => documents.id),
+  description: text("description"),
+  uploadedBy: varchar("uploaded_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Approval Workflows
+// ============================================
+export const approvalRequests = pgTable("approval_requests", {
+  id: serial("id").primaryKey(),
+  entityType: text("entity_type").notNull(), // invoice, vendor_bill, journal, payment
+  entityId: integer("entity_id").notNull(),
+  requestedBy: varchar("requested_by").notNull(),
+  requestedAt: timestamp("requested_at").defaultNow().notNull(),
+  status: text("status").default("pending").notNull(), // pending, approved, rejected
+  approverId: varchar("approver_id"),
+  approvedAt: timestamp("approved_at"),
+  comments: text("comments"),
+  amount: decimal("amount", { precision: 15, scale: 2 }),
+});
+
+// ============================================
+// Audit Logs
+// ============================================
+export const auditLogs = pgTable("audit_logs", {
+  id: serial("id").primaryKey(),
+  userId: varchar("user_id"),
+  action: text("action").notNull(),
+  entityType: text("entity_type").notNull(),
+  entityId: integer("entity_id"),
+  oldValues: jsonb("old_values"),
+  newValues: jsonb("new_values"),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_audit_logs_entity").on(table.entityType, table.entityId),
+  index("idx_audit_logs_user").on(table.userId),
+  index("idx_audit_logs_created").on(table.createdAt),
+]);
+
+// ============================================
+// Finance Chat Messages (for AI agent)
+// ============================================
+export const financeChatMessages = pgTable("finance_chat_messages", {
+  id: serial("id").primaryKey(),
+  userId: varchar("user_id").notNull(),
+  role: text("role").notNull(), // user, assistant, system
+  content: text("content").notNull(),
+  metadata: jsonb("metadata"), // action type, entity references, etc.
+  status: text("status").default("completed"), // pending_confirmation, completed, cancelled
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Insert Schemas & Types
+// ============================================
+export const insertRoleSchema = createInsertSchema(roles).omit({ id: true, createdAt: true });
+export const insertUserRoleSchema = createInsertSchema(userRoles).omit({ id: true, createdAt: true });
+export const insertChartOfAccountsSchema = createInsertSchema(chartOfAccounts).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertCostCenterSchema = createInsertSchema(costCenters).omit({ id: true, createdAt: true });
+export const insertTaxCodeSchema = createInsertSchema(taxCodes).omit({ id: true, createdAt: true });
+export const insertCustomerSchema = createInsertSchema(customers).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertVendorSchema = createInsertSchema(vendors).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertDocumentSchema = createInsertSchema(documents).omit({ id: true, createdAt: true });
+export const insertVendorBillSchema = createInsertSchema(vendorBills).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertInvoiceSchema = createInsertSchema(invoices).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertLineItemSchema = createInsertSchema(lineItems).omit({ id: true, createdAt: true });
+export const insertPaymentSchema = createInsertSchema(payments).omit({ id: true, createdAt: true });
+export const insertPaymentAllocationSchema = createInsertSchema(paymentAllocations).omit({ id: true, createdAt: true });
+export const insertJournalHeaderSchema = createInsertSchema(journalHeaders).omit({ id: true, createdAt: true });
+export const insertJournalLineSchema = createInsertSchema(journalLines).omit({ id: true, createdAt: true });
+export const insertBudgetSchema = createInsertSchema(budgets).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertBankStatementSchema = createInsertSchema(bankStatements).omit({ id: true, createdAt: true });
+export const insertBankTransactionSchema = createInsertSchema(bankTransactions).omit({ id: true, createdAt: true });
+export const insertCloseCycleSchema = createInsertSchema(closeCycles).omit({ id: true, createdAt: true });
+export const insertCloseTaskSchema = createInsertSchema(closeTasks).omit({ id: true, createdAt: true });
+export const insertCloseEvidenceSchema = createInsertSchema(closeEvidence).omit({ id: true, createdAt: true });
+export const insertApprovalRequestSchema = createInsertSchema(approvalRequests).omit({ id: true, requestedAt: true });
+export const insertAuditLogSchema = createInsertSchema(auditLogs).omit({ id: true, createdAt: true });
+export const insertFinanceChatMessageSchema = createInsertSchema(financeChatMessages).omit({ id: true, createdAt: true });
+
+// Types
+export type Role = typeof roles.$inferSelect;
+export type InsertRole = z.infer<typeof insertRoleSchema>;
+export type UserRole = typeof userRoles.$inferSelect;
+export type InsertUserRole = z.infer<typeof insertUserRoleSchema>;
+export type ChartOfAccount = typeof chartOfAccounts.$inferSelect;
+export type InsertChartOfAccount = z.infer<typeof insertChartOfAccountsSchema>;
+export type CostCenter = typeof costCenters.$inferSelect;
+export type InsertCostCenter = z.infer<typeof insertCostCenterSchema>;
+export type TaxCode = typeof taxCodes.$inferSelect;
+export type InsertTaxCode = z.infer<typeof insertTaxCodeSchema>;
+export type Customer = typeof customers.$inferSelect;
+export type InsertCustomer = z.infer<typeof insertCustomerSchema>;
+export type Vendor = typeof vendors.$inferSelect;
+export type InsertVendor = z.infer<typeof insertVendorSchema>;
+export type Document = typeof documents.$inferSelect;
+export type InsertDocument = z.infer<typeof insertDocumentSchema>;
+export type VendorBill = typeof vendorBills.$inferSelect;
+export type InsertVendorBill = z.infer<typeof insertVendorBillSchema>;
+export type Invoice = typeof invoices.$inferSelect;
+export type InsertInvoice = z.infer<typeof insertInvoiceSchema>;
+export type LineItem = typeof lineItems.$inferSelect;
+export type InsertLineItem = z.infer<typeof insertLineItemSchema>;
+export type Payment = typeof payments.$inferSelect;
+export type InsertPayment = z.infer<typeof insertPaymentSchema>;
+export type PaymentAllocation = typeof paymentAllocations.$inferSelect;
+export type InsertPaymentAllocation = z.infer<typeof insertPaymentAllocationSchema>;
+export type JournalHeader = typeof journalHeaders.$inferSelect;
+export type InsertJournalHeader = z.infer<typeof insertJournalHeaderSchema>;
+export type JournalLine = typeof journalLines.$inferSelect;
+export type InsertJournalLine = z.infer<typeof insertJournalLineSchema>;
+export type Budget = typeof budgets.$inferSelect;
+export type InsertBudget = z.infer<typeof insertBudgetSchema>;
+export type BankStatement = typeof bankStatements.$inferSelect;
+export type InsertBankStatement = z.infer<typeof insertBankStatementSchema>;
+export type BankTransaction = typeof bankTransactions.$inferSelect;
+export type InsertBankTransaction = z.infer<typeof insertBankTransactionSchema>;
+export type CloseCycle = typeof closeCycles.$inferSelect;
+export type InsertCloseCycle = z.infer<typeof insertCloseCycleSchema>;
+export type CloseTask = typeof closeTasks.$inferSelect;
+export type InsertCloseTask = z.infer<typeof insertCloseTaskSchema>;
+export type CloseEvidence = typeof closeEvidence.$inferSelect;
+export type InsertCloseEvidence = z.infer<typeof insertCloseEvidenceSchema>;
+export type ApprovalRequest = typeof approvalRequests.$inferSelect;
+export type InsertApprovalRequest = z.infer<typeof insertApprovalRequestSchema>;
+export type AuditLog = typeof auditLogs.$inferSelect;
+export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
+export type FinanceChatMessage = typeof financeChatMessages.$inferSelect;
+export type InsertFinanceChatMessage = z.infer<typeof insertFinanceChatMessageSchema>;

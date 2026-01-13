@@ -1,0 +1,78 @@
+# FinanceAI - AI Chat-First Accounting Operations Platform
+
+## Overview
+FinanceAI is an AI-powered accounting operations platform that automates day-to-day finance workflows through natural language interactions. Users can manage invoices, payments, budgets, reconciliation, and period close activities through an intelligent AI assistant.
+
+## Key Principles
+- **AI Drafts, Humans Approve**: All actions require explicit user confirmation before execution
+- **Evidence-First**: Every transaction links to source documents for complete traceability
+- **RBAC + Audit by Default**: Role-based access control with immutable audit logs for every action
+- **Confirm-Before-Write**: No silent actions - users review and approve all changes
+
+## Tech Stack
+- **Frontend**: React + TypeScript, Wouter routing, TanStack Query, Tailwind CSS, shadcn/ui
+- **Backend**: Express.js, PostgreSQL, Drizzle ORM
+- **AI**: OpenAI GPT-4o via Replit AI Integrations (no API key required)
+- **Auth**: Replit Auth (supports Google, GitHub, X, Apple, email login)
+
+## Project Structure
+```
+├── client/src/
+│   ├── components/     # React components (sidebar, chat, dialogs, tables)
+│   ├── pages/          # Page components (dashboard, AP, AR, journals, etc.)
+│   ├── hooks/          # Custom hooks (useAuth)
+│   └── lib/            # Query client configuration
+├── server/
+│   ├── routes.ts       # API endpoints
+│   ├── storage.ts      # Database operations
+│   └── db.ts           # Database connection
+├── shared/
+│   ├── schema.ts       # Drizzle schema + Zod validation
+│   └── models/         # Auth and chat models
+└── design_guidelines.md # Frontend design system
+```
+
+## Pages & Features
+- **AI Assistant (/)**: Chat-first interface for natural language finance operations
+- **Dashboard (/dashboard)**: KPIs, charts, aging summaries, budget status
+- **Accounts Payable (/ap)**: Vendor bills management
+- **Accounts Receivable (/ar)**: Invoice management
+- **Payments (/payments)**: Payment tracking and allocation
+- **Journals (/journals)**: General ledger journal entries
+- **Budgets (/budgets)**: Budget planning and variance tracking
+- **Reconciliation (/reconciliation)**: Bank statement matching
+- **Period Close (/close)**: Close cycle checklists with evidence
+- **Chart of Accounts (/coa)**: Ledger account structure
+- **Customers (/customers)**: Customer master data
+- **Vendors (/vendors)**: Vendor master data
+- **Documents (/documents)**: Document inbox with AI classification
+- **Approvals (/approvals)**: Pending approval workflows
+- **Audit Log (/audit)**: Complete action history
+- **Settings (/settings)**: User and organization preferences
+
+## Database Models
+- Users, Roles, UserRoles (RBAC)
+- Chart of Accounts, Cost Centers, Tax Codes
+- Customers, Vendors
+- Invoices, Vendor Bills, Line Items
+- Payments, Payment Allocations
+- Journal Headers, Journal Lines
+- Budgets
+- Bank Statements, Bank Transactions
+- Close Cycles, Close Tasks, Close Evidence
+- Approval Requests
+- Audit Logs
+- Documents
+- Finance Chat Messages
+
+## Design System
+Following Modern Fintech Design principles (Ramp, Brex, Mercury inspired):
+- **Fonts**: Inter (UI), JetBrains Mono (numbers/codes)
+- **Colors**: Neutral base with accent highlights for status
+- **Components**: shadcn/ui with custom finance extensions
+- **Theme**: Light/dark mode support
+
+## Running the Project
+- The app runs on port 5000 via `npm run dev`
+- Database schema pushed via `npm run db:push`
+- Frontend at root, API at `/api/*`
