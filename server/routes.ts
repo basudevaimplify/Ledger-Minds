@@ -26,6 +26,7 @@ import {
   createDraftFromDocument,
   findSimilarDocuments,
 } from "./document-processor";
+import { journalService } from "./journal-service";
 
 const uploadDir = path.join(process.cwd(), "uploads");
 if (!fs.existsSync(uploadDir)) {
@@ -418,8 +419,28 @@ export async function registerRoutes(
 
   app.post("/api/journals", isAuthenticated, async (req: Request, res: Response) => {
     try {
+      const { lines, ...headerData } = req.body;
+      
+      if (lines && Array.isArray(lines)) {
+        const result = await journalService.createJournalWithLines({
+          lines,
+          journalDate: new Date(headerData.journalDate),
+          description: headerData.description,
+          reference: headerData.reference,
+          sourceType: headerData.sourceType || "manual",
+          sourceId: headerData.sourceId,
+          createdBy: req.session.userId,
+          isAdjustment: headerData.isAdjustment,
+        });
+        
+        if (!result.success) {
+          return res.status(400).json({ message: result.error });
+        }
+        return res.json(result.journal);
+      }
+      
       const validatedData = insertJournalHeaderSchema.parse({
-        ...req.body,
+        ...headerData,
         createdBy: req.session.userId,
       });
       const journal = await storage.createJournal(validatedData);
@@ -437,6 +458,132 @@ export async function registerRoutes(
       }
       throw error;
     }
+  });
+
+  app.get("/api/journals/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const journal = await storage.getJournalById(parseInt(req.params.id));
+    if (!journal) {
+      return res.status(404).json({ message: "Journal not found" });
+    }
+    res.json(journal);
+  });
+
+  app.get("/api/journals/:id/lines", isAuthenticated, async (req: Request, res: Response) => {
+    const lines = await storage.getJournalLines(parseInt(req.params.id));
+    res.json(lines);
+  });
+
+  app.post("/api/journals/:id/submit", isAuthenticated, async (req: Request, res: Response) => {
+    const result = await journalService.submitForReview(
+      parseInt(req.params.id),
+      req.session.userId!
+    );
+    if (!result.success) {
+      return res.status(400).json({ message: result.error });
+    }
+    const journal = await storage.getJournalById(parseInt(req.params.id));
+    res.json(journal);
+  });
+
+  app.post("/api/journals/:id/approve", isAuthenticated, async (req: Request, res: Response) => {
+    const result = await journalService.approveJournal(
+      parseInt(req.params.id),
+      req.session.userId!
+    );
+    if (!result.success) {
+      return res.status(400).json({ message: result.error });
+    }
+    const journal = await storage.getJournalById(parseInt(req.params.id));
+    res.json(journal);
+  });
+
+  app.post("/api/journals/:id/post", isAuthenticated, async (req: Request, res: Response) => {
+    const result = await journalService.postJournal(
+      parseInt(req.params.id),
+      req.session.userId!
+    );
+    if (!result.success) {
+      return res.status(400).json({ message: result.error });
+    }
+    const journal = await storage.getJournalById(parseInt(req.params.id));
+    res.json(journal);
+  });
+
+  app.post("/api/journals/:id/reverse", isAuthenticated, async (req: Request, res: Response) => {
+    const result = await journalService.reverseJournal(
+      parseInt(req.params.id),
+      req.session.userId!,
+      req.body.reason
+    );
+    if (!result.success) {
+      return res.status(400).json({ message: result.error });
+    }
+    res.json({ original: await storage.getJournalById(parseInt(req.params.id)), reversal: result.reversalJournal });
+  });
+
+  app.delete("/api/journals/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const journal = await storage.getJournalById(parseInt(req.params.id));
+    if (!journal) {
+      return res.status(404).json({ message: "Journal not found" });
+    }
+    if (journal.status !== "draft") {
+      return res.status(400).json({ message: "Only draft journals can be deleted" });
+    }
+    await storage.deleteJournal(parseInt(req.params.id));
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "delete_journal",
+      entityType: "journal",
+      entityId: journal.id,
+      oldValues: journal,
+    });
+    res.json({ success: true });
+  });
+
+  app.post("/api/journals/generate/from-bill/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const result = await journalService.generateFromVendorBill(
+      parseInt(req.params.id),
+      req.session.userId!
+    );
+    if (!result.success) {
+      return res.status(400).json({ message: result.error });
+    }
+    res.json(result.journal);
+  });
+
+  app.post("/api/journals/generate/from-invoice/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const result = await journalService.generateFromInvoice(
+      parseInt(req.params.id),
+      req.session.userId!
+    );
+    if (!result.success) {
+      return res.status(400).json({ message: result.error });
+    }
+    res.json(result.journal);
+  });
+
+  app.post("/api/journals/generate/from-payment/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const result = await journalService.generateFromPayment(
+      parseInt(req.params.id),
+      req.session.userId!
+    );
+    if (!result.success) {
+      return res.status(400).json({ message: result.error });
+    }
+    res.json(result.journal);
+  });
+
+  app.get("/api/trial-balance", isAuthenticated, async (req: Request, res: Response) => {
+    const periodId = req.query.periodId ? parseInt(req.query.periodId as string) : undefined;
+    const trialBalance = await storage.getTrialBalance(periodId);
+    const totalDebit = trialBalance.reduce((sum, item) => sum + parseFloat(item.debit), 0);
+    const totalCredit = trialBalance.reduce((sum, item) => sum + parseFloat(item.credit), 0);
+    res.json({
+      items: trialBalance,
+      totalDebit: totalDebit.toFixed(2),
+      totalCredit: totalCredit.toFixed(2),
+      isBalanced: Math.abs(totalDebit - totalCredit) < 0.01,
+    });
   });
 
   // Budgets
