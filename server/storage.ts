@@ -73,6 +73,8 @@ import {
   type InsertFinanceChatMessage,
   type Document,
   type InsertDocument,
+  type PaymentAllocation,
+  type InsertPaymentAllocation,
   approvalRules,
   fiscalPeriods,
   invoiceTemplates,
@@ -203,6 +205,23 @@ export interface IStorage {
   getInvoiceTemplateById(id: number): Promise<InvoiceTemplate | undefined>;
   createInvoiceTemplate(template: InsertInvoiceTemplate): Promise<InvoiceTemplate>;
   updateInvoiceTemplate(id: number, template: Partial<InsertInvoiceTemplate>): Promise<InvoiceTemplate>;
+  
+  // Payment Allocations
+  getPaymentAllocations(paymentId: number): Promise<PaymentAllocation[]>;
+  getAllocationsForBill(vendorBillId: number): Promise<PaymentAllocation[]>;
+  getAllocationsForInvoice(invoiceId: number): Promise<PaymentAllocation[]>;
+  createPaymentAllocation(allocation: InsertPaymentAllocation): Promise<PaymentAllocation>;
+  
+  // AP Aging Report
+  getAPAging(): Promise<Array<{
+    vendor: Vendor;
+    current: string;
+    days1to30: string;
+    days31to60: string;
+    days61to90: string;
+    over90: string;
+    total: string;
+  }>>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -679,6 +698,98 @@ export class DatabaseStorage implements IStorage {
   async updateInvoiceTemplate(id: number, template: Partial<InsertInvoiceTemplate>): Promise<InvoiceTemplate> {
     const [updated] = await db.update(invoiceTemplates).set({ ...template, updatedAt: new Date() }).where(eq(invoiceTemplates.id, id)).returning();
     return updated;
+  }
+
+  // Payment Allocations
+  async getPaymentAllocations(paymentId: number): Promise<PaymentAllocation[]> {
+    return db.select().from(paymentAllocations).where(eq(paymentAllocations.paymentId, paymentId));
+  }
+
+  async getAllocationsForBill(vendorBillId: number): Promise<PaymentAllocation[]> {
+    return db.select().from(paymentAllocations).where(eq(paymentAllocations.vendorBillId, vendorBillId));
+  }
+
+  async getAllocationsForInvoice(invoiceId: number): Promise<PaymentAllocation[]> {
+    return db.select().from(paymentAllocations).where(eq(paymentAllocations.invoiceId, invoiceId));
+  }
+
+  async createPaymentAllocation(allocation: InsertPaymentAllocation): Promise<PaymentAllocation> {
+    const [created] = await db.insert(paymentAllocations).values(allocation).returning();
+    return created;
+  }
+
+  // AP Aging Report
+  async getAPAging(): Promise<Array<{
+    vendor: Vendor;
+    current: string;
+    days1to30: string;
+    days31to60: string;
+    days61to90: string;
+    over90: string;
+    total: string;
+  }>> {
+    const allVendors = await this.getVendors();
+    const bills = await this.getVendorBills();
+    const today = new Date();
+    
+    const result: Array<{
+      vendor: Vendor;
+      current: string;
+      days1to30: string;
+      days31to60: string;
+      days61to90: string;
+      over90: string;
+      total: string;
+    }> = [];
+
+    for (const vendor of allVendors) {
+      const vendorBills = bills.filter(b => 
+        b.vendorId === vendor.id && 
+        b.status !== "paid" &&
+        b.status !== "draft"
+      );
+
+      let current = 0;
+      let days1to30 = 0;
+      let days31to60 = 0;
+      let days61to90 = 0;
+      let over90 = 0;
+
+      for (const bill of vendorBills) {
+        const outstanding = parseFloat(bill.totalAmount) - parseFloat(bill.paidAmount || "0");
+        if (outstanding <= 0) continue;
+
+        const dueDate = new Date(bill.dueDate);
+        const daysPastDue = Math.floor((today.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24));
+
+        if (daysPastDue <= 0) {
+          current += outstanding;
+        } else if (daysPastDue <= 30) {
+          days1to30 += outstanding;
+        } else if (daysPastDue <= 60) {
+          days31to60 += outstanding;
+        } else if (daysPastDue <= 90) {
+          days61to90 += outstanding;
+        } else {
+          over90 += outstanding;
+        }
+      }
+
+      const total = current + days1to30 + days31to60 + days61to90 + over90;
+      if (total > 0) {
+        result.push({
+          vendor,
+          current: current.toFixed(2),
+          days1to30: days1to30.toFixed(2),
+          days31to60: days31to60.toFixed(2),
+          days61to90: days61to90.toFixed(2),
+          over90: over90.toFixed(2),
+          total: total.toFixed(2),
+        });
+      }
+    }
+
+    return result;
   }
 }
 

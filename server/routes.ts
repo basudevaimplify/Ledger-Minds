@@ -309,6 +309,205 @@ export async function registerRoutes(
     res.json(bill);
   });
 
+  // Vendor Bill Workflow Actions
+  app.post("/api/vendor-bills/:id/approve", isAuthenticated, async (req: Request, res: Response) => {
+    const bill = await storage.getVendorBillById(parseInt(req.params.id));
+    if (!bill) {
+      return res.status(404).json({ message: "Bill not found" });
+    }
+    if (bill.status !== "draft") {
+      return res.status(400).json({ message: "Only draft bills can be approved" });
+    }
+    const updated = await storage.updateVendorBill(bill.id, { status: "approved" });
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "approve_vendor_bill",
+      entityType: "vendor_bill",
+      entityId: bill.id,
+      oldValues: { status: "draft" },
+      newValues: { status: "approved" },
+    });
+    res.json(updated);
+  });
+
+  app.post("/api/vendor-bills/:id/post", isAuthenticated, async (req: Request, res: Response) => {
+    const bill = await storage.getVendorBillById(parseInt(req.params.id));
+    if (!bill) {
+      return res.status(404).json({ message: "Bill not found" });
+    }
+    if (bill.status !== "approved") {
+      return res.status(400).json({ message: "Only approved bills can be posted" });
+    }
+    const canPost = await storage.canPostToDate(new Date(bill.billDate));
+    if (!canPost.allowed) {
+      return res.status(400).json({ message: canPost.reason });
+    }
+    const updated = await storage.updateVendorBill(bill.id, { status: "posted" });
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "post_vendor_bill",
+      entityType: "vendor_bill",
+      entityId: bill.id,
+      oldValues: { status: "approved" },
+      newValues: { status: "posted" },
+    });
+    res.json(updated);
+  });
+
+  app.post("/api/vendor-bills/:id/record-payment", isAuthenticated, async (req: Request, res: Response) => {
+    const { amount, paymentDate, paymentMethod, reference } = req.body;
+    const bill = await storage.getVendorBillById(parseInt(req.params.id));
+    if (!bill) {
+      return res.status(404).json({ message: "Bill not found" });
+    }
+    if (bill.status !== "posted" && bill.status !== "partially_paid") {
+      return res.status(400).json({ message: "Bill must be posted before recording payment" });
+    }
+    
+    const paymentAmount = parseFloat(amount);
+    const currentPaid = parseFloat(bill.paidAmount || "0");
+    const totalAmount = parseFloat(bill.totalAmount);
+    const newPaidAmount = currentPaid + paymentAmount;
+    
+    if (newPaidAmount > totalAmount) {
+      return res.status(400).json({ message: "Payment amount exceeds outstanding balance" });
+    }
+
+    const payment = await storage.createPayment({
+      paymentNumber: `PAY-${Date.now().toString().slice(-8)}`,
+      vendorId: bill.vendorId,
+      paymentDate: new Date(paymentDate),
+      amount: amount,
+      paymentType: "outgoing",
+      paymentMethod: paymentMethod || "bank_transfer",
+      reference: reference,
+      status: "completed",
+      createdBy: req.session.userId,
+    });
+
+    await storage.createPaymentAllocation({
+      paymentId: payment.id,
+      vendorBillId: bill.id,
+      amount: amount,
+    });
+
+    const newStatus = newPaidAmount >= totalAmount ? "paid" : "partially_paid";
+    const updated = await storage.updateVendorBill(bill.id, { 
+      paidAmount: newPaidAmount.toFixed(2),
+      status: newStatus,
+    });
+
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "record_payment_vendor_bill",
+      entityType: "vendor_bill",
+      entityId: bill.id,
+      newValues: { paymentId: payment.id, amount, newStatus },
+    });
+
+    res.json({ bill: updated, payment });
+  });
+
+  // Multi-bill Payment Allocation
+  app.post("/api/payments/allocate", isAuthenticated, async (req: Request, res: Response) => {
+    const { paymentId, allocations } = req.body;
+    
+    if (!allocations || !Array.isArray(allocations) || allocations.length === 0) {
+      return res.status(400).json({ message: "Allocations array is required" });
+    }
+    
+    let payment;
+    let isNewPayment = false;
+    
+    if (paymentId) {
+      payment = await storage.getPaymentById(paymentId);
+      if (!payment) {
+        return res.status(404).json({ message: "Payment not found" });
+      }
+    } else {
+      const { amount, paymentDate, paymentMethod, reference, vendorId } = req.body;
+      if (!amount || !paymentDate) {
+        return res.status(400).json({ message: "Payment amount and date are required" });
+      }
+      payment = await storage.createPayment({
+        paymentNumber: `PAY-${Date.now().toString().slice(-8)}`,
+        vendorId: vendorId || null,
+        paymentDate: new Date(paymentDate),
+        amount: amount,
+        paymentType: "outgoing",
+        paymentMethod: paymentMethod || "bank_transfer",
+        reference: reference,
+        status: "completed",
+        createdBy: req.session.userId,
+      });
+      isNewPayment = true;
+    }
+
+    const results = [];
+    let totalAllocated = 0;
+
+    for (const alloc of allocations) {
+      const { vendorBillId, amount: allocAmount } = alloc;
+      
+      const bill = await storage.getVendorBillById(vendorBillId);
+      if (!bill) {
+        continue;
+      }
+      
+      if (bill.status !== "posted" && bill.status !== "partially_paid") {
+        continue;
+      }
+      
+      const allocAmountNum = parseFloat(allocAmount);
+      const currentPaid = parseFloat(bill.paidAmount || "0");
+      const totalAmount = parseFloat(bill.totalAmount);
+      const outstanding = totalAmount - currentPaid;
+      
+      const effectiveAlloc = Math.min(allocAmountNum, outstanding);
+      if (effectiveAlloc <= 0) continue;
+      
+      await storage.createPaymentAllocation({
+        paymentId: payment.id,
+        vendorBillId: bill.id,
+        amount: effectiveAlloc.toFixed(2),
+      });
+
+      const newPaidAmount = currentPaid + effectiveAlloc;
+      const newStatus = newPaidAmount >= totalAmount ? "paid" : "partially_paid";
+      await storage.updateVendorBill(bill.id, { 
+        paidAmount: newPaidAmount.toFixed(2),
+        status: newStatus,
+      });
+
+      totalAllocated += effectiveAlloc;
+      results.push({ billId: bill.id, billNumber: bill.billNumber, allocated: effectiveAlloc.toFixed(2), newStatus });
+    }
+
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "allocate_payment",
+      entityType: "payment",
+      entityId: payment.id,
+      newValues: { allocations: results, totalAllocated },
+    });
+
+    res.json({ payment, allocations: results, totalAllocated: totalAllocated.toFixed(2) });
+  });
+
+  // AP Aging Report
+  app.get("/api/ap-aging", isAuthenticated, async (req: Request, res: Response) => {
+    const aging = await storage.getAPAging();
+    const totals = {
+      current: aging.reduce((sum, a) => sum + parseFloat(a.current), 0).toFixed(2),
+      days1to30: aging.reduce((sum, a) => sum + parseFloat(a.days1to30), 0).toFixed(2),
+      days31to60: aging.reduce((sum, a) => sum + parseFloat(a.days31to60), 0).toFixed(2),
+      days61to90: aging.reduce((sum, a) => sum + parseFloat(a.days61to90), 0).toFixed(2),
+      over90: aging.reduce((sum, a) => sum + parseFloat(a.over90), 0).toFixed(2),
+      total: aging.reduce((sum, a) => sum + parseFloat(a.total), 0).toFixed(2),
+    };
+    res.json({ vendors: aging, totals });
+  });
+
   // Invoices
   app.get("/api/invoices", isAuthenticated, async (req: Request, res: Response) => {
     const invoices = await storage.getInvoices();
