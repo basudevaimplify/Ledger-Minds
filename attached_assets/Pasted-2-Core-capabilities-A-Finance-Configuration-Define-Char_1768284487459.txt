@@ -1,0 +1,318 @@
+2) Core capabilities
+A) Finance Configuration
+
+Define Chart of Accounts (COA) (light → expandable)
+
+Define Cost Centers / Departments
+
+Define Tax codes (optional in MVP)
+
+Configure approval rules (thresholds, routing, roles)
+
+Configure periods (month/quarter/year) and period lock
+
+Configure invoice templates (branding, numbering, terms)
+
+Maintain Customer master and Vendor master
+
+Configure document types + extraction rules (for classifier)
+
+B) Document Classifier + Extractor (Ingestion)
+
+Upload documents via chat/console (PDF/image/CSV)
+
+Auto classify document type (vendor invoice, receipt, bank statement, credit note, etc.)
+
+Extract key fields (vendor/customer, date, amount, tax, reference, line items best-effort)
+
+Assign confidence score and route:
+
+auto-create draft record (if high confidence)
+
+send clarification questions (if missing/low confidence)
+
+send to exception queue for manual review
+
+Duplicate detection (hash + field similarity)
+
+Link documents as evidence to ledger entries, invoices, payments, close tasks
+
+Store docs with Document ACL + audit access + retention rules
+
+C) Bookkeeping (Ledger + Journals)
+
+Create and maintain General Ledger via journals
+
+Generate draft journal entries from:
+
+approved HR expenses
+
+vendor bills (AP)
+
+customer invoices (AR)
+
+payments/receipts
+
+manual adjustments (V1)
+
+Journal workflow:
+
+Draft → Review → Approve → Post (with role-based approvals)
+
+Reverse / adjustment entries (controlled)
+
+Support locked periods (no edits after close without admin override)
+
+Maintain Trial Balance generation
+
+D) Accounts Payable (AP)
+
+Create vendor bills from document ingestion or manual entry
+
+AP approvals (optional)
+
+Track bill status (Draft/Approved/Posted/Paid/Partially Paid)
+
+Allocate payments to bills (single/multiple)
+
+AP aging report (vendor-wise)
+
+E) Accounts Receivable (AR) + Invoicing
+
+Create invoice drafts (manual or from CRM/deal milestones/templates)
+
+Edit invoices (line items, taxes, terms)
+
+Approval workflow (Project Owner → Finance → Leadership optional)
+
+Generate invoice PDF, store as document evidence
+
+Mark invoice sent (email integration optional; store send evidence)
+
+Track invoice status (Sent/Overdue/Paid/Partially Paid)
+
+AR aging report (client-wise)
+
+Automated follow-up drafting + follow-up logging
+
+F) Payments & Cash Tracking
+
+Record incoming/outgoing payments (manual in MVP)
+
+Allocate payments to invoices/bills (partial, split, many-to-many)
+
+Maintain payment evidence (advice, bank ref, statement line)
+
+Payment exception handling (unallocated payments, mismatched amounts)
+
+G) Reconciliation
+
+Reconciliation types
+
+Bank ↔ books (transactions vs payments/receipts/expenses)
+
+Invoice ↔ payment (AR)
+
+Vendor bill ↔ payment (AP)
+
+Expense ↔ bank/card statement
+
+Requirements
+
+Import bank statement (CSV first; PDF later; bank feed V2)
+
+Matching engine:
+
+exact match (amount/date/ref)
+
+fuzzy match (vendor similarity, date window)
+
+Suggest matches with confidence score
+
+Actions:
+
+accept match
+
+split/allocate one payment across many invoices/bills
+
+mark unmatched → create exception
+
+create missing record (draft payment/journal) from unmatched bank line
+
+Reconciliation dashboard: Matched / Needs review / Unmatched
+
+H) Budgeting + Budget Tracking
+
+Create budgets by month/quarter for cost center/project
+
+Auto-calculate actuals from posted ledger entries
+
+Variance reporting (budget vs actual)
+
+Alerts:
+
+threshold breaches (e.g., 80%, 100%)
+
+unusual spikes by vendor/category
+
+Add commentary and publish monthly finance summary
+
+I) Period Close (Monthly/Quarterly) + Evidence
+
+Close cycle creation (month/quarter)
+
+Configurable close checklist with owners, due dates, dependencies
+
+Evidence attachment per task (docs, exports, reconciliations)
+
+Auto nudges + escalation for overdue tasks
+
+“Close readiness” summary (what’s pending, blockers)
+
+Period lock when close completed
+
+J) Compliance Tracker (Lite)
+
+Maintain compliance calendar (filings, due dates)
+
+Upload evidence documents
+
+Reminders and escalation
+
+Compliance status dashboard
+
+K) Financial Statement Generation
+
+Generate for selected period:
+
+Trial Balance
+
+Profit & Loss
+
+Balance Sheet
+
+Cash Flow (V1+)
+
+Statement versioning (Draft v1/v2…)
+
+Drilldown: statement line → accounts → journals → source documents
+
+Export: PDF + Excel
+
+RBAC-based publishing:
+
+leadership pack (full)
+
+investor pack (sanitized)
+
+3) Chat-first requirements
+
+Natural-language actions for:
+
+invoice creation/approval/status
+
+payment recording/allocation
+
+budget queries and variance summaries
+
+reconciliation summaries and match approvals
+
+close status and task updates
+
+statement generation requests
+
+Guided conversational forms (ask only missing fields)
+
+Quick replies for approvals (Slack buttons; WhatsApp numbered options)
+
+Confirm-before-write on all creates/updates/postings
+
+Explain outputs with provenance (what data/documents were used)
+
+4) Finance Ops Console requirements (minimal but complete)
+
+Finance dashboard (budget vs actual, AR/AP aging, exceptions, close readiness)
+
+Document inbox (classified/extracted, duplicates, review queue)
+
+Journals/ledger (draft queue, posted entries, reversals, period lock)
+
+AP (vendor bills, payments allocation, aging)
+
+AR/Invoicing (drafts, approvals, PDFs, sent, aging)
+
+Payments workspace (allocations, unallocated)
+
+Reconciliation workspace (bank import, match review, unmatched)
+
+Budget workspace (budgets, variance, commentary)
+
+Close workspace (checklists, evidence, readiness)
+
+Compliance calendar + evidence
+
+Finance audit log viewer + export
+
+5) RBAC & audit requirements (must-have)
+
+Permission registry for all finance actions (create/read/update/approve/post/export)
+
+Scopes: ORG (finance), PROJECT (project owner approvals), CLIENT (sales), READ-ONLY (leadership/investor)
+
+Document ACL enforcement for all finance documents
+
+Immutable audit logs for:
+
+postings, approvals, reversals, exports
+
+doc access/download
+
+reconciliation decisions
+
+close/lock actions
+
+6) Agentic automation requirements (what AI must do)
+
+Document classification + extraction + dedupe
+
+Suggested COA/cost center/project mapping for postings
+
+Draft journal proposals with explanation + confidence
+
+Match suggestions for reconciliation with confidence
+
+Variance explanations (top drivers, trends)
+
+Follow-up message drafting for receivables + cadence
+
+Close readiness summaries + proactive nudges
+
+Statement generation + consistency checks (e.g., TB balances)
+
+7) Data entities (minimum set)
+
+COA, CostCenter, TaxCode
+
+Customer, Vendor
+
+Document, DocumentACL, Classification, Extraction
+
+VendorBill, Invoice, LineItems
+
+Payment, PaymentAllocation
+
+JournalHeader, JournalLines, PostingBatch
+
+Budget, ActualEntry
+
+BankStatement, BankTransaction
+
+ReconciliationRun, ReconciliationMatch, ExceptionCase
+
+CloseCycle, CloseTask, CloseEvidence, PeriodLock
+
+ComplianceItem, ComplianceEvidence
+
+FinancialStatementRun, StatementVersion, Exports
+
+AuditLog, ChatLog, ToolInvocationLog
