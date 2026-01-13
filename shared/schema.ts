@@ -111,13 +111,50 @@ export const documents = pgTable("documents", {
   fileType: text("file_type").notNull(),
   fileSize: integer("file_size"),
   filePath: text("file_path"),
-  documentType: text("document_type"), // vendor_invoice, receipt, bank_statement, etc.
-  status: text("status").default("pending").notNull(), // pending, classified, extracted, reviewed
-  extractedData: jsonb("extracted_data"),
+  fileHash: text("file_hash"), // SHA-256 hash for duplicate detection
+  documentType: text("document_type"), // vendor_invoice, receipt, bank_statement, credit_note, purchase_order, expense_receipt
+  status: text("status").default("pending").notNull(), // pending, classifying, classified, extracted, exception, reviewed, linked
+  extractedData: jsonb("extracted_data").$type<ExtractedDocumentData>(),
   confidenceScore: decimal("confidence_score", { precision: 5, scale: 2 }),
+  classificationConfidence: decimal("classification_confidence", { precision: 5, scale: 2 }),
+  extractionConfidence: decimal("extraction_confidence", { precision: 5, scale: 2 }),
+  aiNotes: text("ai_notes"), // AI reasoning/clarification questions
+  linkedEntityType: text("linked_entity_type"), // vendor_bill, invoice, payment, close_task, journal
+  linkedEntityId: integer("linked_entity_id"),
+  isDuplicate: boolean("is_duplicate").default(false),
+  duplicateOfId: integer("duplicate_of_id"),
   uploadedBy: varchar("uploaded_by"),
+  accessRoles: jsonb("access_roles").$type<string[]>().default([]), // Document ACL
+  retentionDays: integer("retention_days").default(2555), // ~7 years default
+  expiresAt: timestamp("expires_at"),
+  processedAt: timestamp("processed_at"),
+  reviewedBy: varchar("reviewed_by"),
+  reviewedAt: timestamp("reviewed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+// Extracted document data structure
+export interface ExtractedDocumentData {
+  vendor?: { name?: string; taxId?: string; address?: string };
+  customer?: { name?: string; taxId?: string; address?: string };
+  invoiceNumber?: string;
+  date?: string;
+  dueDate?: string;
+  subtotal?: number;
+  taxAmount?: number;
+  totalAmount?: number;
+  currency?: string;
+  lineItems?: Array<{
+    description?: string;
+    quantity?: number;
+    unitPrice?: number;
+    amount?: number;
+  }>;
+  bankDetails?: { accountNumber?: string; routingNumber?: string; bankName?: string };
+  reference?: string;
+  notes?: string;
+  rawText?: string;
+}
 
 // ============================================
 // Vendor Bills (AP)

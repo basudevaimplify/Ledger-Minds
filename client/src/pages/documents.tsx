@@ -1,79 +1,290 @@
-import { useQuery } from "@tanstack/react-query";
-import { Upload, FileText, Eye, Download, CheckCircle, Clock, AlertTriangle } from "lucide-react";
+import { useState, useCallback } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { 
+  Upload, 
+  FileText, 
+  Eye, 
+  Download, 
+  CheckCircle, 
+  Clock, 
+  AlertTriangle,
+  Loader2,
+  X,
+  Link as LinkIcon,
+  RefreshCw,
+  Trash2,
+  FileWarning,
+  Sparkles,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DataTable, Column, StatusBadge } from "@/components/data-table";
-import type { Document } from "@shared/schema";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
+import type { Document, ExtractedDocumentData } from "@shared/schema";
 
-const columns: Column<Document>[] = [
-  { key: "fileName", header: "File Name", sortable: true },
-  {
-    key: "documentType",
-    header: "Type",
-    render: (doc) => (
-      <Badge variant="outline" className="capitalize">
-        {doc.documentType?.replace("_", " ") || "Unknown"}
-      </Badge>
-    ),
-  },
-  { key: "fileType", header: "Format" },
-  {
-    key: "fileSize",
-    header: "Size",
-    render: (doc) => doc.fileSize ? `${(doc.fileSize / 1024).toFixed(1)} KB` : "-",
-  },
-  {
-    key: "status",
-    header: "Status",
-    render: (doc) => <StatusBadge status={doc.status} />,
-  },
-  {
-    key: "confidenceScore",
-    header: "AI Confidence",
-    render: (doc) => doc.confidenceScore ? (
-      <div className="flex items-center gap-2">
-        <div className="w-16 h-2 bg-muted rounded-full overflow-hidden">
-          <div 
-            className="h-full bg-primary" 
-            style={{ width: `${Number(doc.confidenceScore)}%` }} 
-          />
-        </div>
-        <span className="text-xs text-muted-foreground">{Number(doc.confidenceScore).toFixed(0)}%</span>
+const DOCUMENT_TYPE_LABELS: Record<string, string> = {
+  vendor_invoice: "Vendor Invoice",
+  customer_invoice: "Customer Invoice",
+  receipt: "Receipt",
+  bank_statement: "Bank Statement",
+  credit_note: "Credit Note",
+  purchase_order: "Purchase Order",
+  expense_receipt: "Expense Receipt",
+  payment_confirmation: "Payment Confirmation",
+  contract: "Contract",
+  unknown: "Unknown",
+};
+
+const STATUS_CONFIG: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline"; icon: any }> = {
+  pending: { label: "Pending", variant: "secondary", icon: Clock },
+  classifying: { label: "Processing...", variant: "outline", icon: Loader2 },
+  classified: { label: "Classified", variant: "default", icon: Sparkles },
+  extracted: { label: "Extracted", variant: "default", icon: CheckCircle },
+  exception: { label: "Exception", variant: "destructive", icon: AlertTriangle },
+  reviewed: { label: "Reviewed", variant: "default", icon: CheckCircle },
+  linked: { label: "Linked", variant: "default", icon: LinkIcon },
+};
+
+function DocumentStatusBadge({ status }: { status: string }) {
+  const config = STATUS_CONFIG[status] || STATUS_CONFIG.pending;
+  const Icon = config.icon;
+  return (
+    <Badge variant={config.variant} className="gap-1">
+      <Icon className={`h-3 w-3 ${status === "classifying" ? "animate-spin" : ""}`} />
+      {config.label}
+    </Badge>
+  );
+}
+
+function ConfidenceBar({ score }: { score: number | null }) {
+  if (score === null) return <span className="text-muted-foreground">-</span>;
+  const numScore = Number(score);
+  let color = "bg-red-500";
+  if (numScore >= 85) color = "bg-green-500";
+  else if (numScore >= 60) color = "bg-amber-500";
+  
+  return (
+    <div className="flex items-center gap-2">
+      <div className="w-16 h-2 bg-muted rounded-full overflow-hidden">
+        <div className={`h-full ${color}`} style={{ width: `${numScore}%` }} />
       </div>
-    ) : "-",
-  },
-  {
-    key: "createdAt",
-    header: "Uploaded",
-    sortable: true,
-    render: (doc) => new Date(doc.createdAt).toLocaleDateString(),
-  },
-];
+      <span className="text-xs text-muted-foreground">{numScore.toFixed(0)}%</span>
+    </div>
+  );
+}
 
 export default function Documents() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [isDragging, setIsDragging] = useState(false);
+  const [selectedDocument, setSelectedDocument] = useState<Document | null>(null);
+  const [showLinkDialog, setShowLinkDialog] = useState(false);
+  const [linkEntityType, setLinkEntityType] = useState<string>("");
+  const [linkEntityId, setLinkEntityId] = useState<string>("");
+
   const { data: documents = [], isLoading } = useQuery<Document[]>({
     queryKey: ["/api/documents"],
   });
 
-  const { data: stats } = useQuery<{ total: number; pending: number; classified: number; reviewed: number }>({
+  const { data: stats } = useQuery<{
+    total: number;
+    pending: number;
+    classifying: number;
+    classified: number;
+    exception: number;
+    reviewed: number;
+  }>({
     queryKey: ["/api/documents/stats"],
   });
+
+  const uploadMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch("/api/documents/upload", {
+        method: "POST",
+        body: formData,
+        credentials: "include",
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Upload failed");
+      }
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/documents"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/documents/stats"] });
+      toast({ title: "Document uploaded successfully" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Upload failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const processMutation = useMutation({
+    mutationFn: async (docId: number) => {
+      const res = await apiRequest("POST", `/api/documents/${docId}/process`);
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/documents"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/documents/stats"] });
+      const action = data.processingResult?.recommendedAction;
+      const confidence = data.processingResult?.overallConfidence;
+      toast({
+        title: "Document processed",
+        description: `Classified as ${DOCUMENT_TYPE_LABELS[data.document.documentType] || data.document.documentType} (${confidence?.toFixed(0)}% confidence). Recommended: ${action?.replace("_", " ")}`,
+      });
+      setSelectedDocument(data.document);
+    },
+    onError: (error: Error) => {
+      toast({ title: "Processing failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const linkMutation = useMutation({
+    mutationFn: async ({ docId, entityType, entityId }: { docId: number; entityType: string; entityId: number }) => {
+      const res = await apiRequest("POST", `/api/documents/${docId}/link`, { entityType, entityId });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/documents"] });
+      toast({ title: "Document linked successfully" });
+      setShowLinkDialog(false);
+      setSelectedDocument(null);
+    },
+    onError: (error: Error) => {
+      toast({ title: "Linking failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (docId: number) => {
+      await apiRequest("DELETE", `/api/documents/${docId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/documents"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/documents/stats"] });
+      toast({ title: "Document deleted" });
+    },
+  });
+
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(e.dataTransfer.files);
+    files.forEach(file => uploadMutation.mutate(file));
+  }, [uploadMutation]);
+
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  }, []);
+
+  const handleDragLeave = useCallback(() => {
+    setIsDragging(false);
+  }, []);
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    files.forEach(file => uploadMutation.mutate(file));
+    e.target.value = "";
+  };
+
+  const columns: Column<Document>[] = [
+    { 
+      key: "fileName", 
+      header: "File Name", 
+      sortable: true,
+      render: (doc) => (
+        <div className="flex items-center gap-2">
+          <FileText className="h-4 w-4 text-muted-foreground" />
+          <span className="font-medium truncate max-w-[200px]">{doc.fileName}</span>
+        </div>
+      ),
+    },
+    {
+      key: "documentType",
+      header: "Type",
+      render: (doc) => (
+        <Badge variant="outline" className="capitalize">
+          {DOCUMENT_TYPE_LABELS[doc.documentType || "unknown"] || doc.documentType || "Unknown"}
+        </Badge>
+      ),
+    },
+    { 
+      key: "fileType", 
+      header: "Format",
+      render: (doc) => doc.fileType?.split("/")[1]?.toUpperCase() || doc.fileType,
+    },
+    {
+      key: "fileSize",
+      header: "Size",
+      render: (doc) => doc.fileSize ? `${(doc.fileSize / 1024).toFixed(1)} KB` : "-",
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (doc) => <DocumentStatusBadge status={doc.status} />,
+    },
+    {
+      key: "confidenceScore",
+      header: "AI Confidence",
+      render: (doc) => <ConfidenceBar score={doc.confidenceScore ? Number(doc.confidenceScore) : null} />,
+    },
+    {
+      key: "linkedEntityType",
+      header: "Linked To",
+      render: (doc) => doc.linkedEntityType ? (
+        <Badge variant="secondary" className="gap-1">
+          <LinkIcon className="h-3 w-3" />
+          {doc.linkedEntityType.replace("_", " ")} #{doc.linkedEntityId}
+        </Badge>
+      ) : "-",
+    },
+    {
+      key: "createdAt",
+      header: "Uploaded",
+      sortable: true,
+      render: (doc) => new Date(doc.createdAt).toLocaleDateString(),
+    },
+  ];
 
   const docStats = stats || {
     total: documents.length,
     pending: documents.filter((d) => d.status === "pending").length,
-    classified: documents.filter((d) => d.status === "classified").length,
-    reviewed: documents.filter((d) => d.status === "reviewed").length,
+    classifying: documents.filter((d) => d.status === "classifying").length,
+    classified: documents.filter((d) => d.status === "classified" || d.status === "extracted").length,
+    exception: documents.filter((d) => d.status === "exception").length,
+    reviewed: documents.filter((d) => d.status === "reviewed" || d.status === "linked").length,
   };
 
   if (isLoading) {
     return (
       <div className="p-6 space-y-6">
         <Skeleton className="h-8 w-48" />
-        <div className="grid grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-24" />)}
+        <div className="grid grid-cols-5 gap-4">
+          {[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-24" />)}
         </div>
         <Skeleton className="h-96" />
       </div>
@@ -85,18 +296,57 @@ export default function Documents() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold">Document Inbox</h1>
-          <p className="text-muted-foreground">Upload and manage source documents</p>
+          <p className="text-muted-foreground">Upload, classify, and link source documents</p>
         </div>
-        <Button data-testid="button-upload-document">
-          <Upload className="h-4 w-4 mr-2" />
-          Upload Document
-        </Button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div 
+        className={`border-2 border-dashed rounded-lg p-8 text-center transition-colors ${
+          isDragging ? "border-primary bg-primary/5" : "border-muted-foreground/25"
+        }`}
+        onDrop={handleDrop}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        data-testid="dropzone-upload"
+      >
+        <Upload className={`h-10 w-10 mx-auto mb-4 ${isDragging ? "text-primary" : "text-muted-foreground"}`} />
+        <p className="text-lg font-medium mb-2">
+          {isDragging ? "Drop files here" : "Drag and drop documents here"}
+        </p>
+        <p className="text-sm text-muted-foreground mb-4">
+          Supports PDF, images (JPEG, PNG), CSV, and Excel files up to 10MB
+        </p>
+        <label>
+          <input
+            type="file"
+            className="hidden"
+            accept=".pdf,.jpg,.jpeg,.png,.gif,.csv,.xls,.xlsx"
+            multiple
+            onChange={handleFileSelect}
+            data-testid="input-file-upload"
+          />
+          <Button variant="outline" className="cursor-pointer" asChild disabled={uploadMutation.isPending}>
+            <span>
+              {uploadMutation.isPending ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  Uploading...
+                </>
+              ) : (
+                <>
+                  <Upload className="h-4 w-4 mr-2" />
+                  Select Files
+                </>
+              )}
+            </span>
+          </Button>
+        </label>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
         <Card className="hover-elevate">
           <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Total Documents</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Total</CardTitle>
             <FileText className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
@@ -105,7 +355,7 @@ export default function Documents() {
         </Card>
         <Card className="hover-elevate">
           <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Pending Review</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Pending</CardTitle>
             <Clock className="h-4 w-4 text-amber-500" />
           </CardHeader>
           <CardContent>
@@ -114,20 +364,29 @@ export default function Documents() {
         </Card>
         <Card className="hover-elevate">
           <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">AI Classified</CardTitle>
-            <CheckCircle className="h-4 w-4 text-green-500" />
+            <CardTitle className="text-sm font-medium text-muted-foreground">Classified</CardTitle>
+            <Sparkles className="h-4 w-4 text-blue-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-600">{docStats.classified}</div>
+            <div className="text-2xl font-bold text-blue-600">{docStats.classified}</div>
+          </CardContent>
+        </Card>
+        <Card className="hover-elevate">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Exceptions</CardTitle>
+            <FileWarning className="h-4 w-4 text-red-500" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-red-600">{docStats.exception}</div>
           </CardContent>
         </Card>
         <Card className="hover-elevate">
           <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Reviewed</CardTitle>
-            <CheckCircle className="h-4 w-4 text-primary" />
+            <CheckCircle className="h-4 w-4 text-green-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{docStats.reviewed}</div>
+            <div className="text-2xl font-bold text-green-600">{docStats.reviewed}</div>
           </CardContent>
         </Card>
       </div>
@@ -140,15 +399,227 @@ export default function Documents() {
             searchKey="fileName"
             searchPlaceholder="Search documents..."
             actions={(doc) => [
-              { label: "View", onClick: () => {} },
-              { label: "Classify", onClick: () => {} },
-              { label: "Link to Record", onClick: () => {} },
-              { label: "Delete", onClick: () => {}, variant: "destructive" },
+              {
+                label: "View Details",
+                onClick: () => setSelectedDocument(doc),
+              },
+              ...(doc.status === "pending" ? [{
+                label: "Classify with AI",
+                onClick: () => processMutation.mutate(doc.id),
+              }] : []),
+              ...(doc.status === "classified" || doc.status === "reviewed" ? [{
+                label: "Link to Record",
+                onClick: () => {
+                  setSelectedDocument(doc);
+                  setShowLinkDialog(true);
+                },
+              }] : []),
+              {
+                label: "Download",
+                onClick: () => window.open(`/api/documents/${doc.id}/download`, "_blank"),
+              },
+              {
+                label: "Delete",
+                onClick: () => {
+                  if (confirm("Are you sure you want to delete this document?")) {
+                    deleteMutation.mutate(doc.id);
+                  }
+                },
+                variant: "destructive",
+              },
             ]}
             emptyMessage="No documents found. Upload your first document to get started."
           />
         </CardContent>
       </Card>
+
+      <Dialog open={!!selectedDocument && !showLinkDialog} onOpenChange={() => setSelectedDocument(null)}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileText className="h-5 w-5" />
+              {selectedDocument?.fileName}
+            </DialogTitle>
+            <DialogDescription>
+              Document details and extracted information
+            </DialogDescription>
+          </DialogHeader>
+          
+          {selectedDocument && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <Label className="text-muted-foreground">Status</Label>
+                  <div className="mt-1"><DocumentStatusBadge status={selectedDocument.status} /></div>
+                </div>
+                <div>
+                  <Label className="text-muted-foreground">Document Type</Label>
+                  <div className="mt-1 font-medium">
+                    {DOCUMENT_TYPE_LABELS[selectedDocument.documentType || "unknown"] || "Unknown"}
+                  </div>
+                </div>
+                <div>
+                  <Label className="text-muted-foreground">AI Confidence</Label>
+                  <div className="mt-1">
+                    <ConfidenceBar score={selectedDocument.confidenceScore ? Number(selectedDocument.confidenceScore) : null} />
+                  </div>
+                </div>
+                <div>
+                  <Label className="text-muted-foreground">File Size</Label>
+                  <div className="mt-1 font-medium">
+                    {selectedDocument.fileSize ? `${(selectedDocument.fileSize / 1024).toFixed(1)} KB` : "-"}
+                  </div>
+                </div>
+              </div>
+
+              {selectedDocument.aiNotes && (
+                <div>
+                  <Label className="text-muted-foreground">AI Notes</Label>
+                  <div className="mt-1 p-3 bg-muted rounded-md text-sm">
+                    {selectedDocument.aiNotes}
+                  </div>
+                </div>
+              )}
+
+              {selectedDocument.extractedData && (
+                <div>
+                  <Label className="text-muted-foreground">Extracted Data</Label>
+                  <div className="mt-1 p-3 bg-muted rounded-md text-sm font-mono overflow-auto max-h-64">
+                    <pre>{JSON.stringify(selectedDocument.extractedData, null, 2)}</pre>
+                  </div>
+                </div>
+              )}
+
+              {selectedDocument.linkedEntityType && (
+                <div>
+                  <Label className="text-muted-foreground">Linked To</Label>
+                  <div className="mt-1">
+                    <Badge variant="secondary" className="gap-1">
+                      <LinkIcon className="h-3 w-3" />
+                      {selectedDocument.linkedEntityType.replace("_", " ")} #{selectedDocument.linkedEntityId}
+                    </Badge>
+                  </div>
+                </div>
+              )}
+
+              {selectedDocument.isDuplicate && (
+                <div className="p-3 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-md">
+                  <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
+                    <AlertTriangle className="h-4 w-4" />
+                    <span className="font-medium">Possible Duplicate</span>
+                  </div>
+                  <p className="text-sm text-amber-600 dark:text-amber-400 mt-1">
+                    This document may be similar to document #{selectedDocument.duplicateOfId}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          <DialogFooter className="gap-2">
+            {selectedDocument?.status === "pending" && (
+              <Button
+                onClick={() => {
+                  processMutation.mutate(selectedDocument.id);
+                }}
+                disabled={processMutation.isPending}
+              >
+                {processMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Processing...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4 mr-2" />
+                    Classify with AI
+                  </>
+                )}
+              </Button>
+            )}
+            {(selectedDocument?.status === "classified" || selectedDocument?.status === "reviewed") && !selectedDocument?.linkedEntityType && (
+              <Button variant="outline" onClick={() => setShowLinkDialog(true)}>
+                <LinkIcon className="h-4 w-4 mr-2" />
+                Link to Record
+              </Button>
+            )}
+            <Button variant="outline" onClick={() => window.open(`/api/documents/${selectedDocument?.id}/download`, "_blank")}>
+              <Download className="h-4 w-4 mr-2" />
+              Download
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showLinkDialog} onOpenChange={setShowLinkDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Link Document to Record</DialogTitle>
+            <DialogDescription>
+              Connect this document as evidence to an existing record
+            </DialogDescription>
+          </DialogHeader>
+          
+          <div className="space-y-4">
+            <div>
+              <Label>Record Type</Label>
+              <Select value={linkEntityType} onValueChange={setLinkEntityType}>
+                <SelectTrigger data-testid="select-entity-type">
+                  <SelectValue placeholder="Select type..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="vendor_bill">Vendor Bill</SelectItem>
+                  <SelectItem value="invoice">Invoice</SelectItem>
+                  <SelectItem value="payment">Payment</SelectItem>
+                  <SelectItem value="journal">Journal Entry</SelectItem>
+                  <SelectItem value="close_task">Close Task</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>Record ID</Label>
+              <input
+                type="number"
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                placeholder="Enter record ID..."
+                value={linkEntityId}
+                onChange={(e) => setLinkEntityId(e.target.value)}
+                data-testid="input-entity-id"
+              />
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowLinkDialog(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                if (selectedDocument && linkEntityType && linkEntityId) {
+                  linkMutation.mutate({
+                    docId: selectedDocument.id,
+                    entityType: linkEntityType,
+                    entityId: parseInt(linkEntityId),
+                  });
+                }
+              }}
+              disabled={!linkEntityType || !linkEntityId || linkMutation.isPending}
+            >
+              {linkMutation.isPending ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  Linking...
+                </>
+              ) : (
+                <>
+                  <LinkIcon className="h-4 w-4 mr-2" />
+                  Link Document
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

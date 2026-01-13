@@ -27,7 +27,7 @@ import {
   roles,
   userRoles,
   type User,
-  type InsertUser,
+  type UpsertUser,
   type ChartOfAccount,
   type InsertChartOfAccount,
   type Customer,
@@ -63,7 +63,7 @@ import {
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
-  upsertUser(user: InsertUser): Promise<User>;
+  upsertUser(user: UpsertUser): Promise<User>;
   
   // Chart of Accounts
   getChartOfAccounts(): Promise<ChartOfAccount[]>;
@@ -130,7 +130,11 @@ export interface IStorage {
   
   // Documents
   getDocuments(): Promise<Document[]>;
+  getDocumentById(id: number): Promise<Document | undefined>;
+  getDocumentByHash(hash: string): Promise<Document | undefined>;
   createDocument(doc: InsertDocument): Promise<Document>;
+  updateDocument(id: number, doc: Partial<InsertDocument>): Promise<Document>;
+  getDocumentsByStatus(status: string): Promise<Document[]>;
   
   // Finance Chat
   getFinanceChatMessages(userId: string): Promise<FinanceChatMessage[]>;
@@ -144,7 +148,7 @@ export class DatabaseStorage implements IStorage {
     return user;
   }
 
-  async upsertUser(userData: InsertUser): Promise<User> {
+  async upsertUser(userData: UpsertUser): Promise<User> {
     const [user] = await db
       .insert(users)
       .values(userData)
@@ -361,9 +365,28 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(documents).orderBy(desc(documents.createdAt));
   }
 
+  async getDocumentById(id: number): Promise<Document | undefined> {
+    const [doc] = await db.select().from(documents).where(eq(documents.id, id));
+    return doc;
+  }
+
+  async getDocumentByHash(hash: string): Promise<Document | undefined> {
+    const [doc] = await db.select().from(documents).where(eq(documents.fileHash, hash));
+    return doc;
+  }
+
   async createDocument(doc: InsertDocument): Promise<Document> {
     const [created] = await db.insert(documents).values(doc).returning();
     return created;
+  }
+
+  async updateDocument(id: number, doc: Partial<InsertDocument>): Promise<Document> {
+    const [updated] = await db.update(documents).set(doc).where(eq(documents.id, id)).returning();
+    return updated;
+  }
+
+  async getDocumentsByStatus(status: string): Promise<Document[]> {
+    return db.select().from(documents).where(eq(documents.status, status)).orderBy(desc(documents.createdAt));
   }
 
   // Finance Chat

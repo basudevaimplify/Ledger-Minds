@@ -4,6 +4,9 @@ import { storage } from "./storage";
 import { setupSession, registerAuthRoutes, isAuthenticated, requirePermission } from "./auth";
 import OpenAI from "openai";
 import { z } from "zod";
+import multer from "multer";
+import path from "path";
+import fs from "fs";
 import {
   insertChartOfAccountsSchema,
   insertCustomerSchema,
@@ -16,6 +19,45 @@ import {
   insertApprovalRequestSchema,
 } from "@shared/schema";
 import { fromZodError } from "zod-validation-error";
+import {
+  calculateFileHash,
+  checkForDuplicates,
+  processDocument,
+  createDraftFromDocument,
+  findSimilarDocuments,
+} from "./document-processor";
+
+const uploadDir = path.join(process.cwd(), "uploads");
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, uploadDir),
+    filename: (req, file, cb) => {
+      const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
+      cb(null, uniqueSuffix + "-" + file.originalname);
+    },
+  }),
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB max
+  fileFilter: (req, file, cb) => {
+    const allowedTypes = [
+      "application/pdf",
+      "image/jpeg",
+      "image/png",
+      "image/gif",
+      "text/csv",
+      "application/vnd.ms-excel",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ];
+    if (allowedTypes.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error("Invalid file type. Allowed: PDF, images, CSV, Excel"));
+    }
+  },
+});
 
 const openai = new OpenAI({
   apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
@@ -498,9 +540,213 @@ export async function registerRoutes(
     res.json({
       total: documents.length,
       pending: documents.filter(d => d.status === "pending").length,
-      classified: documents.filter(d => d.status === "classified").length,
-      reviewed: documents.filter(d => d.status === "reviewed").length,
+      classifying: documents.filter(d => d.status === "classifying").length,
+      classified: documents.filter(d => d.status === "classified" || d.status === "extracted").length,
+      exception: documents.filter(d => d.status === "exception").length,
+      reviewed: documents.filter(d => d.status === "reviewed" || d.status === "linked").length,
     });
+  });
+
+  app.get("/api/documents/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const doc = await storage.getDocumentById(parseInt(req.params.id));
+    if (!doc) {
+      return res.status(404).json({ message: "Document not found" });
+    }
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "view_document",
+      entityType: "document",
+      entityId: doc.id,
+    });
+    res.json(doc);
+  });
+
+  app.post("/api/documents/upload", isAuthenticated, upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: "No file uploaded" });
+      }
+
+      const fileBuffer = fs.readFileSync(req.file.path);
+      const fileHash = calculateFileHash(fileBuffer);
+      
+      const existingDoc = await checkForDuplicates(fileHash);
+      if (existingDoc) {
+        fs.unlinkSync(req.file.path);
+        return res.status(409).json({
+          message: "Duplicate document detected",
+          duplicateOf: existingDoc.id,
+          originalFileName: existingDoc.fileName,
+        });
+      }
+
+      const document = await storage.createDocument({
+        fileName: req.file.originalname,
+        fileType: req.file.mimetype,
+        fileSize: req.file.size,
+        filePath: req.file.path,
+        fileHash,
+        status: "pending",
+        uploadedBy: req.session.userId,
+        accessRoles: ["finance_admin", "finance_approver", "platform_admin"],
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "upload_document",
+        entityType: "document",
+        entityId: document.id,
+        newValues: { fileName: document.fileName },
+      });
+
+      res.json(document);
+    } catch (error: any) {
+      console.error("Upload error:", error);
+      res.status(500).json({ message: error.message || "Upload failed" });
+    }
+  });
+
+  app.post("/api/documents/:id/process", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const doc = await storage.getDocumentById(parseInt(req.params.id));
+      if (!doc) {
+        return res.status(404).json({ message: "Document not found" });
+      }
+
+      await storage.updateDocument(doc.id, { status: "classifying" });
+
+      let fileContent = "";
+      if (doc.filePath && fs.existsSync(doc.filePath)) {
+        if (doc.fileType === "text/csv" || doc.fileType.includes("text")) {
+          fileContent = fs.readFileSync(doc.filePath, "utf-8");
+        } else {
+          fileContent = `[Binary file: ${doc.fileName}] Please classify based on the filename and any metadata available.`;
+        }
+      } else {
+        fileContent = `[File not accessible] Filename: ${doc.fileName}`;
+      }
+
+      const result = await processDocument(doc.fileName, fileContent, Buffer.from(""));
+
+      const similarDocs = await findSimilarDocuments(result.extraction.data);
+      const isDuplicate = similarDocs.length > 0;
+
+      const updatedDoc = await storage.updateDocument(doc.id, {
+        documentType: result.classification.documentType,
+        status: result.recommendedAction === "exception" ? "exception" : "classified",
+        extractedData: result.extraction.data,
+        confidenceScore: String(result.overallConfidence),
+        classificationConfidence: String(result.classification.confidence),
+        extractionConfidence: String(result.extraction.confidence),
+        aiNotes: result.extraction.clarificationQuestions.length > 0
+          ? `Questions: ${result.extraction.clarificationQuestions.join("; ")}\nReasoning: ${result.classification.reasoning}`
+          : result.classification.reasoning,
+        isDuplicate,
+        duplicateOfId: isDuplicate ? similarDocs[0]?.id : undefined,
+        processedAt: new Date(),
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "process_document",
+        entityType: "document",
+        entityId: doc.id,
+        newValues: {
+          documentType: result.classification.documentType,
+          confidence: result.overallConfidence,
+          action: result.recommendedAction,
+        },
+      });
+
+      if (result.recommendedAction === "auto_create" && result.overallConfidence >= 85) {
+        const draftResult = await createDraftFromDocument(updatedDoc, result);
+        if (draftResult) {
+          await storage.createAuditLog({
+            userId: req.session.userId,
+            action: "auto_create_draft",
+            entityType: draftResult.entityType,
+            entityId: draftResult.entityId,
+            newValues: { fromDocument: doc.id },
+          });
+        }
+      }
+
+      res.json({
+        document: updatedDoc,
+        processingResult: result,
+        similarDocuments: similarDocs.slice(0, 3),
+      });
+    } catch (error: any) {
+      console.error("Processing error:", error);
+      await storage.updateDocument(parseInt(req.params.id), { status: "exception" });
+      res.status(500).json({ message: error.message || "Processing failed" });
+    }
+  });
+
+  app.post("/api/documents/:id/link", isAuthenticated, async (req: Request, res: Response) => {
+    const { entityType, entityId } = req.body;
+    const doc = await storage.updateDocument(parseInt(req.params.id), {
+      linkedEntityType: entityType,
+      linkedEntityId: entityId,
+      status: "linked",
+    });
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "link_document",
+      entityType: "document",
+      entityId: doc.id,
+      newValues: { linkedTo: `${entityType}:${entityId}` },
+    });
+    res.json(doc);
+  });
+
+  app.post("/api/documents/:id/review", isAuthenticated, async (req: Request, res: Response) => {
+    const { approved, corrections } = req.body;
+    const doc = await storage.updateDocument(parseInt(req.params.id), {
+      status: approved ? "reviewed" : "exception",
+      reviewedBy: req.session.userId,
+      reviewedAt: new Date(),
+      extractedData: corrections || undefined,
+    });
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: approved ? "approve_document" : "reject_document",
+      entityType: "document",
+      entityId: doc.id,
+    });
+    res.json(doc);
+  });
+
+  app.delete("/api/documents/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const doc = await storage.getDocumentById(parseInt(req.params.id));
+    if (!doc) {
+      return res.status(404).json({ message: "Document not found" });
+    }
+    if (doc.filePath && fs.existsSync(doc.filePath)) {
+      fs.unlinkSync(doc.filePath);
+    }
+    await storage.updateDocument(doc.id, { status: "deleted" as any });
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "delete_document",
+      entityType: "document",
+      entityId: doc.id,
+    });
+    res.json({ success: true });
+  });
+
+  app.get("/api/documents/:id/download", isAuthenticated, async (req: Request, res: Response) => {
+    const doc = await storage.getDocumentById(parseInt(req.params.id));
+    if (!doc || !doc.filePath || !fs.existsSync(doc.filePath)) {
+      return res.status(404).json({ message: "File not found" });
+    }
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "download_document",
+      entityType: "document",
+      entityId: doc.id,
+    });
+    res.download(doc.filePath, doc.fileName);
   });
 
   // Finance Chat with AI
