@@ -371,6 +371,80 @@ export const closeEvidence = pgTable("close_evidence", {
 });
 
 // ============================================
+// Approval Rules Configuration
+// ============================================
+export const approvalRules = pgTable("approval_rules", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  entityType: text("entity_type").notNull(), // vendor_bill, invoice, journal, payment, expense
+  minAmount: decimal("min_amount", { precision: 15, scale: 2 }),
+  maxAmount: decimal("max_amount", { precision: 15, scale: 2 }),
+  requiredRoles: jsonb("required_roles").$type<string[]>().default([]), // roles that can approve
+  requiredApprovals: integer("required_approvals").default(1), // number of approvals needed
+  autoApproveBelow: decimal("auto_approve_below", { precision: 15, scale: 2 }), // auto-approve if below this amount
+  escalateAfterHours: integer("escalate_after_hours"), // escalate if not approved within hours
+  escalateToRole: text("escalate_to_role"), // role to escalate to
+  isActive: boolean("is_active").default(true).notNull(),
+  priority: integer("priority").default(0), // higher priority rules checked first
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Fiscal Periods Configuration
+// ============================================
+export const fiscalPeriods = pgTable("fiscal_periods", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(), // e.g., "January 2025", "Q1 2025", "FY 2025"
+  periodType: text("period_type").notNull(), // month, quarter, year
+  startDate: timestamp("start_date").notNull(),
+  endDate: timestamp("end_date").notNull(),
+  fiscalYear: integer("fiscal_year").notNull(),
+  fiscalMonth: integer("fiscal_month"), // 1-12 for months
+  fiscalQuarter: integer("fiscal_quarter"), // 1-4 for quarters
+  status: text("status").default("open").notNull(), // open, soft_close, hard_close
+  softCloseAt: timestamp("soft_close_at"),
+  softCloseBy: varchar("soft_close_by"),
+  hardCloseAt: timestamp("hard_close_at"),
+  hardCloseBy: varchar("hard_close_by"),
+  allowPostingAfterSoftClose: boolean("allow_posting_after_soft_close").default(true),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Invoice Templates Configuration
+// ============================================
+export const invoiceTemplates = pgTable("invoice_templates", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  templateType: text("template_type").notNull(), // customer_invoice, vendor_bill, receipt
+  isDefault: boolean("is_default").default(false),
+  // Branding
+  logoUrl: text("logo_url"),
+  companyName: text("company_name"),
+  companyAddress: text("company_address"),
+  companyPhone: text("company_phone"),
+  companyEmail: text("company_email"),
+  companyTaxId: text("company_tax_id"),
+  // Numbering
+  numberPrefix: text("number_prefix"), // e.g., "INV-", "BILL-"
+  numberSuffix: text("number_suffix"),
+  nextNumber: integer("next_number").default(1),
+  numberPadding: integer("number_padding").default(4), // e.g., 4 = "0001"
+  // Terms & Conditions
+  defaultPaymentTerms: integer("default_payment_terms").default(30),
+  termsAndConditions: text("terms_and_conditions"),
+  footerNotes: text("footer_notes"),
+  // Styling
+  primaryColor: text("primary_color").default("#000000"),
+  accentColor: text("accent_color").default("#666666"),
+  fontFamily: text("font_family").default("Inter"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================
 // Approval Workflows
 // ============================================
 export const approvalRequests = pgTable("approval_requests", {
@@ -444,6 +518,9 @@ export const insertCloseCycleSchema = createInsertSchema(closeCycles).omit({ id:
 export const insertCloseTaskSchema = createInsertSchema(closeTasks).omit({ id: true, createdAt: true });
 export const insertCloseEvidenceSchema = createInsertSchema(closeEvidence).omit({ id: true, createdAt: true });
 export const insertApprovalRequestSchema = createInsertSchema(approvalRequests).omit({ id: true, requestedAt: true });
+export const insertApprovalRuleSchema = createInsertSchema(approvalRules).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertFiscalPeriodSchema = createInsertSchema(fiscalPeriods).omit({ id: true, createdAt: true });
+export const insertInvoiceTemplateSchema = createInsertSchema(invoiceTemplates).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertAuditLogSchema = createInsertSchema(auditLogs).omit({ id: true, createdAt: true });
 export const insertFinanceChatMessageSchema = createInsertSchema(financeChatMessages).omit({ id: true, createdAt: true });
 
@@ -492,6 +569,12 @@ export type CloseEvidence = typeof closeEvidence.$inferSelect;
 export type InsertCloseEvidence = z.infer<typeof insertCloseEvidenceSchema>;
 export type ApprovalRequest = typeof approvalRequests.$inferSelect;
 export type InsertApprovalRequest = z.infer<typeof insertApprovalRequestSchema>;
+export type ApprovalRule = typeof approvalRules.$inferSelect;
+export type InsertApprovalRule = z.infer<typeof insertApprovalRuleSchema>;
+export type FiscalPeriod = typeof fiscalPeriods.$inferSelect;
+export type InsertFiscalPeriod = z.infer<typeof insertFiscalPeriodSchema>;
+export type InvoiceTemplate = typeof invoiceTemplates.$inferSelect;
+export type InsertInvoiceTemplate = z.infer<typeof insertInvoiceTemplateSchema>;
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
 export type FinanceChatMessage = typeof financeChatMessages.$inferSelect;

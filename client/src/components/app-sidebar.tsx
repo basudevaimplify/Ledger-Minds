@@ -17,6 +17,10 @@ import {
   CheckSquare,
   TrendingUp,
   LogOut,
+  Percent,
+  Lock,
+  FileSignature,
+  Workflow,
 } from "lucide-react";
 import {
   Sidebar,
@@ -74,9 +78,14 @@ const managementItems: NavItem[] = [
 
 const configItems: NavItem[] = [
   { title: "Chart of Accounts", url: "/coa", permissions: ["manage_coa", "config"] },
+  { title: "Cost Centers", url: "/cost-centers", permissions: ["config", "manage_coa"] },
+  { title: "Tax Codes", url: "/tax-codes", permissions: ["config", "manage_coa"] },
   { title: "Customers", url: "/customers", permissions: ["manage_customers", "view_customers"] },
   { title: "Vendors", url: "/vendors", permissions: ["manage_vendors"] },
   { title: "Documents", url: "/documents", permissions: ["review"] },
+  { title: "Invoice Templates", url: "/invoice-templates", permissions: ["config"] },
+  { title: "Fiscal Periods", url: "/fiscal-periods", permissions: ["config", "close", "manage_close"] },
+  { title: "Approval Rules", url: "/approval-rules", permissions: ["config", "approvals"] },
 ];
 
 const adminItems: NavItem[] = [
@@ -96,9 +105,14 @@ const iconMap: Record<string, any> = {
   "Reconciliation": RefreshCcw,
   "Period Close": Calendar,
   "Chart of Accounts": ClipboardList,
+  "Cost Centers": Building2,
+  "Tax Codes": Percent,
   "Customers": Users,
   "Vendors": Building2,
   "Documents": FileText,
+  "Invoice Templates": FileSignature,
+  "Fiscal Periods": Lock,
+  "Approval Rules": Workflow,
   "Approvals": CheckSquare,
   "Audit Log": Shield,
   "Settings": Settings,

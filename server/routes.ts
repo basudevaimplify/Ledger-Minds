@@ -833,5 +833,214 @@ export async function registerRoutes(
     res.json({ success: true, actionType, message: "Action executed successfully" });
   });
 
+  // ============================================
+  // Configuration APIs
+  // ============================================
+
+  // Cost Centers
+  app.get("/api/cost-centers", isAuthenticated, async (req: Request, res: Response) => {
+    const centers = await storage.getCostCenters();
+    res.json(centers);
+  });
+
+  app.post("/api/cost-centers", isAuthenticated, async (req: Request, res: Response) => {
+    const center = await storage.createCostCenter(req.body);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "create_cost_center",
+      entityType: "cost_center",
+      entityId: center.id,
+      newValues: req.body,
+    });
+    res.json(center);
+  });
+
+  app.patch("/api/cost-centers/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const center = await storage.updateCostCenter(parseInt(req.params.id), req.body);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "update_cost_center",
+      entityType: "cost_center",
+      entityId: center.id,
+      newValues: req.body,
+    });
+    res.json(center);
+  });
+
+  // Tax Codes
+  app.get("/api/tax-codes", isAuthenticated, async (req: Request, res: Response) => {
+    const codes = await storage.getTaxCodes();
+    res.json(codes);
+  });
+
+  app.post("/api/tax-codes", isAuthenticated, async (req: Request, res: Response) => {
+    const code = await storage.createTaxCode(req.body);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "create_tax_code",
+      entityType: "tax_code",
+      entityId: code.id,
+      newValues: req.body,
+    });
+    res.json(code);
+  });
+
+  app.patch("/api/tax-codes/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const code = await storage.updateTaxCode(parseInt(req.params.id), req.body);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "update_tax_code",
+      entityType: "tax_code",
+      entityId: code.id,
+      newValues: req.body,
+    });
+    res.json(code);
+  });
+
+  // Approval Rules
+  app.get("/api/approval-rules", isAuthenticated, async (req: Request, res: Response) => {
+    const rules = await storage.getApprovalRules();
+    res.json(rules);
+  });
+
+  app.post("/api/approval-rules", isAuthenticated, async (req: Request, res: Response) => {
+    const rule = await storage.createApprovalRule(req.body);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "create_approval_rule",
+      entityType: "approval_rule",
+      entityId: rule.id,
+      newValues: req.body,
+    });
+    res.json(rule);
+  });
+
+  app.patch("/api/approval-rules/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const rule = await storage.updateApprovalRule(parseInt(req.params.id), req.body);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "update_approval_rule",
+      entityType: "approval_rule",
+      entityId: rule.id,
+      newValues: req.body,
+    });
+    res.json(rule);
+  });
+
+  // Fiscal Periods
+  app.get("/api/fiscal-periods", isAuthenticated, async (req: Request, res: Response) => {
+    const periods = await storage.getFiscalPeriods();
+    res.json(periods);
+  });
+
+  app.post("/api/fiscal-periods", isAuthenticated, async (req: Request, res: Response) => {
+    const period = await storage.createFiscalPeriod(req.body);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "create_fiscal_period",
+      entityType: "fiscal_period",
+      entityId: period.id,
+      newValues: req.body,
+    });
+    res.json(period);
+  });
+
+  app.patch("/api/fiscal-periods/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const period = await storage.updateFiscalPeriod(parseInt(req.params.id), req.body);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "update_fiscal_period",
+      entityType: "fiscal_period",
+      entityId: period.id,
+      newValues: req.body,
+    });
+    res.json(period);
+  });
+
+  app.post("/api/fiscal-periods/:id/soft-close", isAuthenticated, async (req: Request, res: Response) => {
+    const period = await storage.updateFiscalPeriod(parseInt(req.params.id), {
+      status: "soft_close",
+      softCloseAt: new Date(),
+      softCloseBy: req.session.userId,
+    });
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "soft_close_period",
+      entityType: "fiscal_period",
+      entityId: period.id,
+    });
+    res.json(period);
+  });
+
+  app.post("/api/fiscal-periods/:id/hard-close", isAuthenticated, async (req: Request, res: Response) => {
+    const period = await storage.updateFiscalPeriod(parseInt(req.params.id), {
+      status: "hard_close",
+      hardCloseAt: new Date(),
+      hardCloseBy: req.session.userId,
+    });
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "hard_close_period",
+      entityType: "fiscal_period",
+      entityId: period.id,
+    });
+    res.json(period);
+  });
+
+  app.post("/api/fiscal-periods/:id/reopen", isAuthenticated, async (req: Request, res: Response) => {
+    const period = await storage.updateFiscalPeriod(parseInt(req.params.id), {
+      status: "open",
+      softCloseAt: null,
+      softCloseBy: null,
+      hardCloseAt: null,
+      hardCloseBy: null,
+    });
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "reopen_period",
+      entityType: "fiscal_period",
+      entityId: period.id,
+    });
+    res.json(period);
+  });
+
+  // Invoice Templates
+  app.get("/api/invoice-templates", isAuthenticated, async (req: Request, res: Response) => {
+    const templates = await storage.getInvoiceTemplates();
+    res.json(templates);
+  });
+
+  app.get("/api/invoice-templates/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const template = await storage.getInvoiceTemplateById(parseInt(req.params.id));
+    if (!template) {
+      return res.status(404).json({ message: "Template not found" });
+    }
+    res.json(template);
+  });
+
+  app.post("/api/invoice-templates", isAuthenticated, async (req: Request, res: Response) => {
+    const template = await storage.createInvoiceTemplate(req.body);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "create_invoice_template",
+      entityType: "invoice_template",
+      entityId: template.id,
+      newValues: req.body,
+    });
+    res.json(template);
+  });
+
+  app.patch("/api/invoice-templates/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const template = await storage.updateInvoiceTemplate(parseInt(req.params.id), req.body);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "update_invoice_template",
+      entityType: "invoice_template",
+      entityId: template.id,
+      newValues: req.body,
+    });
+    res.json(template);
+  });
+
   return httpServer;
 }

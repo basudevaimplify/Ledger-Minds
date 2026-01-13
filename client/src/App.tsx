@@ -26,6 +26,11 @@ import Documents from "@/pages/documents";
 import Approvals from "@/pages/approvals";
 import AuditLog from "@/pages/audit-log";
 import Settings from "@/pages/settings";
+import CostCenters from "@/pages/cost-centers";
+import TaxCodes from "@/pages/tax-codes";
+import ApprovalRules from "@/pages/approval-rules";
+import FiscalPeriods from "@/pages/fiscal-periods";
+import InvoiceTemplates from "@/pages/invoice-templates";
 import NotFound from "@/pages/not-found";
 
 function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
@@ -87,6 +92,11 @@ function Router() {
         <Route path="/approvals" component={Approvals} />
         <Route path="/audit" component={AuditLog} />
         <Route path="/settings" component={Settings} />
+        <Route path="/cost-centers" component={CostCenters} />
+        <Route path="/tax-codes" component={TaxCodes} />
+        <Route path="/approval-rules" component={ApprovalRules} />
+        <Route path="/fiscal-periods" component={FiscalPeriods} />
+        <Route path="/invoice-templates" component={InvoiceTemplates} />
         <Route component={NotFound} />
       </Switch>
     </AuthenticatedLayout>

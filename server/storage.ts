@@ -52,12 +52,25 @@ import {
   type InsertCloseTask,
   type ApprovalRequest,
   type InsertApprovalRequest,
+  type ApprovalRule,
+  type InsertApprovalRule,
+  type FiscalPeriod,
+  type InsertFiscalPeriod,
+  type InvoiceTemplate,
+  type InsertInvoiceTemplate,
+  type CostCenter,
+  type InsertCostCenter,
+  type TaxCode,
+  type InsertTaxCode,
   type AuditLog,
   type InsertAuditLog,
   type FinanceChatMessage,
   type InsertFinanceChatMessage,
   type Document,
   type InsertDocument,
+  approvalRules,
+  fiscalPeriods,
+  invoiceTemplates,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -139,6 +152,36 @@ export interface IStorage {
   // Finance Chat
   getFinanceChatMessages(userId: string): Promise<FinanceChatMessage[]>;
   createFinanceChatMessage(message: InsertFinanceChatMessage): Promise<FinanceChatMessage>;
+  
+  // Cost Centers
+  getCostCenters(): Promise<CostCenter[]>;
+  getCostCenterById(id: number): Promise<CostCenter | undefined>;
+  createCostCenter(costCenter: InsertCostCenter): Promise<CostCenter>;
+  updateCostCenter(id: number, costCenter: Partial<InsertCostCenter>): Promise<CostCenter>;
+  
+  // Tax Codes
+  getTaxCodes(): Promise<TaxCode[]>;
+  getTaxCodeById(id: number): Promise<TaxCode | undefined>;
+  createTaxCode(taxCode: InsertTaxCode): Promise<TaxCode>;
+  updateTaxCode(id: number, taxCode: Partial<InsertTaxCode>): Promise<TaxCode>;
+  
+  // Approval Rules
+  getApprovalRules(): Promise<ApprovalRule[]>;
+  getApprovalRuleById(id: number): Promise<ApprovalRule | undefined>;
+  createApprovalRule(rule: InsertApprovalRule): Promise<ApprovalRule>;
+  updateApprovalRule(id: number, rule: Partial<InsertApprovalRule>): Promise<ApprovalRule>;
+  
+  // Fiscal Periods
+  getFiscalPeriods(): Promise<FiscalPeriod[]>;
+  getFiscalPeriodById(id: number): Promise<FiscalPeriod | undefined>;
+  createFiscalPeriod(period: InsertFiscalPeriod): Promise<FiscalPeriod>;
+  updateFiscalPeriod(id: number, period: Partial<InsertFiscalPeriod>): Promise<FiscalPeriod>;
+  
+  // Invoice Templates
+  getInvoiceTemplates(): Promise<InvoiceTemplate[]>;
+  getInvoiceTemplateById(id: number): Promise<InvoiceTemplate | undefined>;
+  createInvoiceTemplate(template: InsertInvoiceTemplate): Promise<InvoiceTemplate>;
+  updateInvoiceTemplate(id: number, template: Partial<InsertInvoiceTemplate>): Promise<InvoiceTemplate>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -397,6 +440,106 @@ export class DatabaseStorage implements IStorage {
   async createFinanceChatMessage(message: InsertFinanceChatMessage): Promise<FinanceChatMessage> {
     const [created] = await db.insert(financeChatMessages).values(message).returning();
     return created;
+  }
+
+  // Cost Centers
+  async getCostCenters(): Promise<CostCenter[]> {
+    return db.select().from(costCenters).orderBy(costCenters.code);
+  }
+
+  async getCostCenterById(id: number): Promise<CostCenter | undefined> {
+    const [center] = await db.select().from(costCenters).where(eq(costCenters.id, id));
+    return center;
+  }
+
+  async createCostCenter(costCenter: InsertCostCenter): Promise<CostCenter> {
+    const [created] = await db.insert(costCenters).values(costCenter).returning();
+    return created;
+  }
+
+  async updateCostCenter(id: number, costCenter: Partial<InsertCostCenter>): Promise<CostCenter> {
+    const [updated] = await db.update(costCenters).set(costCenter).where(eq(costCenters.id, id)).returning();
+    return updated;
+  }
+
+  // Tax Codes
+  async getTaxCodes(): Promise<TaxCode[]> {
+    return db.select().from(taxCodes).orderBy(taxCodes.code);
+  }
+
+  async getTaxCodeById(id: number): Promise<TaxCode | undefined> {
+    const [code] = await db.select().from(taxCodes).where(eq(taxCodes.id, id));
+    return code;
+  }
+
+  async createTaxCode(taxCode: InsertTaxCode): Promise<TaxCode> {
+    const [created] = await db.insert(taxCodes).values(taxCode).returning();
+    return created;
+  }
+
+  async updateTaxCode(id: number, taxCode: Partial<InsertTaxCode>): Promise<TaxCode> {
+    const [updated] = await db.update(taxCodes).set(taxCode).where(eq(taxCodes.id, id)).returning();
+    return updated;
+  }
+
+  // Approval Rules
+  async getApprovalRules(): Promise<ApprovalRule[]> {
+    return db.select().from(approvalRules).orderBy(approvalRules.priority);
+  }
+
+  async getApprovalRuleById(id: number): Promise<ApprovalRule | undefined> {
+    const [rule] = await db.select().from(approvalRules).where(eq(approvalRules.id, id));
+    return rule;
+  }
+
+  async createApprovalRule(rule: InsertApprovalRule): Promise<ApprovalRule> {
+    const [created] = await db.insert(approvalRules).values(rule).returning();
+    return created;
+  }
+
+  async updateApprovalRule(id: number, rule: Partial<InsertApprovalRule>): Promise<ApprovalRule> {
+    const [updated] = await db.update(approvalRules).set({ ...rule, updatedAt: new Date() }).where(eq(approvalRules.id, id)).returning();
+    return updated;
+  }
+
+  // Fiscal Periods
+  async getFiscalPeriods(): Promise<FiscalPeriod[]> {
+    return db.select().from(fiscalPeriods).orderBy(desc(fiscalPeriods.startDate));
+  }
+
+  async getFiscalPeriodById(id: number): Promise<FiscalPeriod | undefined> {
+    const [period] = await db.select().from(fiscalPeriods).where(eq(fiscalPeriods.id, id));
+    return period;
+  }
+
+  async createFiscalPeriod(period: InsertFiscalPeriod): Promise<FiscalPeriod> {
+    const [created] = await db.insert(fiscalPeriods).values(period).returning();
+    return created;
+  }
+
+  async updateFiscalPeriod(id: number, period: Partial<InsertFiscalPeriod>): Promise<FiscalPeriod> {
+    const [updated] = await db.update(fiscalPeriods).set(period).where(eq(fiscalPeriods.id, id)).returning();
+    return updated;
+  }
+
+  // Invoice Templates
+  async getInvoiceTemplates(): Promise<InvoiceTemplate[]> {
+    return db.select().from(invoiceTemplates).orderBy(invoiceTemplates.name);
+  }
+
+  async getInvoiceTemplateById(id: number): Promise<InvoiceTemplate | undefined> {
+    const [template] = await db.select().from(invoiceTemplates).where(eq(invoiceTemplates.id, id));
+    return template;
+  }
+
+  async createInvoiceTemplate(template: InsertInvoiceTemplate): Promise<InvoiceTemplate> {
+    const [created] = await db.insert(invoiceTemplates).values(template).returning();
+    return created;
+  }
+
+  async updateInvoiceTemplate(id: number, template: Partial<InsertInvoiceTemplate>): Promise<InvoiceTemplate> {
+    const [updated] = await db.update(invoiceTemplates).set({ ...template, updatedAt: new Date() }).where(eq(invoiceTemplates.id, id)).returning();
+    return updated;
   }
 }
 
