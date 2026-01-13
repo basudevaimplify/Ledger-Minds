@@ -38,7 +38,8 @@ FinanceAI is an AI-powered accounting operations platform that automates day-to-
 - **Accounts Payable (/ap)**: Vendor bills management
 - **Accounts Receivable (/ar)**: Invoice management
 - **Payments (/payments)**: Payment tracking and allocation
-- **Journals (/journals)**: General ledger journal entries
+- **Journals (/journals)**: General ledger journal entries with full workflow (Draft → Pending Review → Approved → Posted → Reversed)
+- **Trial Balance (/trial-balance)**: Account balance summary report with period filtering
 - **Budgets (/budgets)**: Budget planning and variance tracking
 - **Reconciliation (/reconciliation)**: Bank statement matching
 - **Period Close (/close)**: Close cycle checklists with evidence
@@ -56,14 +57,33 @@ FinanceAI is an AI-powered accounting operations platform that automates day-to-
 - Customers, Vendors
 - Invoices, Vendor Bills, Line Items
 - Payments, Payment Allocations
-- Journal Headers, Journal Lines
+- Journal Headers, Journal Lines, Ledger Balances
 - Budgets
 - Bank Statements, Bank Transactions
 - Close Cycles, Close Tasks, Close Evidence
-- Approval Requests
+- Approval Requests, Approval Rules
+- Fiscal Periods (with period lock enforcement)
+- Invoice Templates
 - Audit Logs
 - Documents
 - Finance Chat Messages
+
+## Journal Workflow System
+The journal system supports a full approval workflow:
+- **Draft**: Initial state, can be edited or deleted
+- **Pending Review**: Submitted for review, awaiting approval
+- **Approved**: Approved by reviewer, ready to post
+- **Posted**: Posted to ledger, updates account balances
+- **Reversed**: Posted journal that has been reversed (creates reversal journal)
+
+Auto-generation from source documents:
+- Vendor bills → AP journal (Debit: Expense, Credit: AP Payable)
+- Customer invoices → AR journal (Debit: AR Receivable, Credit: Revenue)
+- Payments → Cash journal (adjusts AP/AR and Cash accounts)
+
+Period lock enforcement:
+- Hard-closed periods block all new postings
+- Soft-closed periods optionally allow posting based on configuration
 
 ## Design System
 Following Modern Fintech Design principles (Ramp, Brex, Mercury inspired):

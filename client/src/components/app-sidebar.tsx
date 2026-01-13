@@ -21,6 +21,7 @@ import {
   Lock,
   FileSignature,
   Workflow,
+  Scale,
 } from "lucide-react";
 import {
   Sidebar,
@@ -68,6 +69,7 @@ const financeItems: NavItem[] = [
   { title: "Accounts Receivable", url: "/ar", permissions: ["create_invoices", "view_invoices"] },
   { title: "Payments", url: "/payments", permissions: ["create_payments", "view_payment_status"] },
   { title: "Journal Entries", url: "/journals", permissions: ["create_journals"] },
+  { title: "Trial Balance", url: "/trial-balance", permissions: ["view_reports", "create_journals"] },
 ];
 
 const managementItems: NavItem[] = [
@@ -101,6 +103,7 @@ const iconMap: Record<string, any> = {
   "Accounts Receivable": TrendingUp,
   "Payments": CreditCard,
   "Journal Entries": BookOpen,
+  "Trial Balance": Scale,
   "Budgets": PiggyBank,
   "Reconciliation": RefreshCcw,
   "Period Close": Calendar,

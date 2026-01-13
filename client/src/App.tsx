@@ -31,6 +31,7 @@ import TaxCodes from "@/pages/tax-codes";
 import ApprovalRules from "@/pages/approval-rules";
 import FiscalPeriods from "@/pages/fiscal-periods";
 import InvoiceTemplates from "@/pages/invoice-templates";
+import TrialBalance from "@/pages/trial-balance";
 import NotFound from "@/pages/not-found";
 
 function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
@@ -97,6 +98,7 @@ function Router() {
         <Route path="/approval-rules" component={ApprovalRules} />
         <Route path="/fiscal-periods" component={FiscalPeriods} />
         <Route path="/invoice-templates" component={InvoiceTemplates} />
+        <Route path="/trial-balance" component={TrialBalance} />
         <Route component={NotFound} />
       </Switch>
     </AuthenticatedLayout>

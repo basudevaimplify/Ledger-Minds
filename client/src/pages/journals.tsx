@@ -53,7 +53,7 @@ export default function Journals() {
   });
 
   const { data: selectedLines = [] } = useQuery<JournalLine[]>({
-    queryKey: ["/api/journals", selectedJournal?.id, "lines"],
+    queryKey: selectedJournal ? [`/api/journals/${selectedJournal.id}/lines`] : ["__disabled__"],
     enabled: !!selectedJournal && showViewDialog,
   });
 
