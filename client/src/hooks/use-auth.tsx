@@ -20,6 +20,7 @@ interface AuthState {
   isAuthenticated: boolean;
   permissions: string[];
   hasPermission: (permission: string) => boolean;
+  hasAnyPermission: (...permissions: string[]) => boolean;
   login: (username: string, password: string) => Promise<void>;
   register: (data: RegisterData) => Promise<void>;
   logout: () => Promise<void>;
@@ -78,6 +79,7 @@ export function useAuth(): AuthState {
 
   const permissions = user?.permissions || [];
   const hasPermission = (permission: string) => permissions.includes(permission);
+  const hasAnyPermission = (...perms: string[]) => perms.some(p => permissions.includes(p));
 
   return {
     user: user || null,
@@ -85,6 +87,7 @@ export function useAuth(): AuthState {
     isAuthenticated: !!user,
     permissions,
     hasPermission,
+    hasAnyPermission,
     login: async (username: string, password: string) => {
       await loginMutation.mutateAsync({ username, password });
     },

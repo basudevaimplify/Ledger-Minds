@@ -85,6 +85,55 @@ export function requirePermission(permission: string): RequestHandler {
   };
 }
 
+// Middleware to require any of multiple permissions
+export function requireAnyPermission(...permissions: string[]): RequestHandler {
+  return (req, res, next) => {
+    if (!req.session.userId) {
+      return res.status(401).json({ message: "Not authenticated" });
+    }
+    const hasAny = permissions.some(p => hasPermission(req.session.roleName || null, p));
+    if (!hasAny) {
+      return res.status(403).json({ message: "Insufficient permissions" });
+    }
+    next();
+  };
+}
+
+// Check if user's role has access to a document based on accessRoles
+export function checkDocumentAccess(documentAccessRoles: string[], userRoleName: string | null): boolean {
+  if (!userRoleName) return false;
+  if (documentAccessRoles.length === 0) return true; // No ACL means open access
+  return documentAccessRoles.includes(userRoleName);
+}
+
+// Get scope-based filter for queries based on user role
+export function getScopeFilter(roleName: RoleName | null, userId: string): { scope: 'all' | 'project' | 'client' | 'own', userId: string } {
+  if (!roleName) return { scope: 'own', userId };
+  
+  // ORG scope - can see everything
+  if (['finance_admin', 'finance_approver', 'platform_admin'].includes(roleName)) {
+    return { scope: 'all', userId };
+  }
+  
+  // READ-ONLY scope - can view all but not modify
+  if (['leadership', 'investor'].includes(roleName)) {
+    return { scope: 'all', userId };
+  }
+  
+  // PROJECT scope - can see project-related items
+  if (roleName === 'project_owner') {
+    return { scope: 'project', userId };
+  }
+  
+  // CLIENT scope - can see client-related items
+  if (roleName === 'sales_crm_owner') {
+    return { scope: 'client', userId };
+  }
+  
+  // Default to own data only
+  return { scope: 'own', userId };
+}
+
 export function registerAuthRoutes(app: Express) {
   // Get current user
   app.get("/api/auth/user", async (req: Request, res: Response) => {

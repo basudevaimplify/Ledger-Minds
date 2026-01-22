@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { setupSession, registerAuthRoutes, isAuthenticated, requirePermission } from "./auth";
+import { setupSession, registerAuthRoutes, isAuthenticated, requirePermission, requireAnyPermission, checkDocumentAccess, getScopeFilter } from "./auth";
 import OpenAI from "openai";
 import { z } from "zod";
 import multer from "multer";
@@ -140,7 +140,7 @@ export async function registerRoutes(
   registerAuthRoutes(app);
 
   // Dashboard stats
-  app.get("/api/dashboard/stats", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/dashboard/stats", isAuthenticated, requirePermission("view_dashboard"), async (req: Request, res: Response) => {
     try {
       const [invoices, bills, approvals, customers, vendors] = await Promise.all([
         storage.getInvoices(),
@@ -202,12 +202,13 @@ export async function registerRoutes(
   });
 
   // Chart of Accounts
+  // Chart of Accounts - requires manage_coa permission for writes
   app.get("/api/chart-of-accounts", isAuthenticated, async (req: Request, res: Response) => {
     const accounts = await storage.getChartOfAccounts();
     res.json(accounts);
   });
 
-  app.post("/api/chart-of-accounts", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/chart-of-accounts", isAuthenticated, requirePermission("manage_coa"), async (req: Request, res: Response) => {
     try {
       const validatedData = insertChartOfAccountsSchema.parse(req.body);
       const account = await storage.createAccount(validatedData);
@@ -228,12 +229,13 @@ export async function registerRoutes(
   });
 
   // Customers
-  app.get("/api/customers", isAuthenticated, async (req: Request, res: Response) => {
+  // Customers - requires manage_customers or view_customers
+  app.get("/api/customers", isAuthenticated, requireAnyPermission("manage_customers", "view_customers"), async (req: Request, res: Response) => {
     const customers = await storage.getCustomers();
     res.json(customers);
   });
 
-  app.post("/api/customers", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/customers", isAuthenticated, requirePermission("manage_customers"), async (req: Request, res: Response) => {
     try {
       const validatedData = insertCustomerSchema.parse(req.body);
       const customer = await storage.createCustomer(validatedData);
@@ -253,7 +255,7 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/customers/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/customers/:id", isAuthenticated, requirePermission("manage_customers"), async (req: Request, res: Response) => {
     const customer = await storage.updateCustomer(parseInt(req.params.id), req.body);
     await storage.createAuditLog({
       userId: req.session.userId,
@@ -266,12 +268,13 @@ export async function registerRoutes(
   });
 
   // Vendors
-  app.get("/api/vendors", isAuthenticated, async (req: Request, res: Response) => {
+  // Vendors - requires manage_vendors permission
+  app.get("/api/vendors", isAuthenticated, requireAnyPermission("manage_vendors", "create_bills"), async (req: Request, res: Response) => {
     const vendors = await storage.getVendors();
     res.json(vendors);
   });
 
-  app.post("/api/vendors", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/vendors", isAuthenticated, requirePermission("manage_vendors"), async (req: Request, res: Response) => {
     try {
       const validatedData = insertVendorSchema.parse(req.body);
       const vendor = await storage.createVendor(validatedData);
@@ -291,7 +294,7 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/vendors/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/vendors/:id", isAuthenticated, requirePermission("manage_vendors"), async (req: Request, res: Response) => {
     const vendor = await storage.updateVendor(parseInt(req.params.id), req.body);
     await storage.createAuditLog({
       userId: req.session.userId,
@@ -304,12 +307,21 @@ export async function registerRoutes(
   });
 
   // Vendor Bills
-  app.get("/api/vendor-bills", isAuthenticated, async (req: Request, res: Response) => {
-    const bills = await storage.getVendorBills();
+  // Vendor Bills (AP) - requires create_bills or view_bills permission
+  // Scope-based filtering: project_owner only sees their own bills
+  app.get("/api/vendor-bills", isAuthenticated, requireAnyPermission("create_bills", "view_bills", "approve_bills"), async (req: Request, res: Response) => {
+    let bills = await storage.getVendorBills();
+    
+    // Apply scope-based filtering
+    const scope = getScopeFilter(req.session.roleName || null, req.session.userId!);
+    if (scope.scope === 'own' || scope.scope === 'project') {
+      bills = bills.filter(bill => bill.createdBy === scope.userId);
+    }
+    
     res.json(bills);
   });
 
-  app.get("/api/vendor-bills/stats", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/vendor-bills/stats", isAuthenticated, requireAnyPermission("create_bills", "view_bills", "approve_bills"), async (req: Request, res: Response) => {
     const bills = await storage.getVendorBills();
     res.json({
       totalOutstanding: bills.reduce((sum, b) => sum + (Number(b.totalAmount) - Number(b.paidAmount || 0)), 0) || 42300,
@@ -319,7 +331,7 @@ export async function registerRoutes(
     });
   });
 
-  app.post("/api/vendor-bills", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/vendor-bills", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
     try {
       const validatedData = insertVendorBillSchema.parse({
         ...req.body,
@@ -342,7 +354,7 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/vendor-bills/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/vendor-bills/:id", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
     const bill = await storage.updateVendorBill(parseInt(req.params.id), req.body);
     await storage.createAuditLog({
       userId: req.session.userId,
@@ -355,7 +367,7 @@ export async function registerRoutes(
   });
 
   // Vendor Bill Workflow Actions
-  app.post("/api/vendor-bills/:id/approve", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/vendor-bills/:id/approve", isAuthenticated, requirePermission("approve_bills"), async (req: Request, res: Response) => {
     const bill = await storage.getVendorBillById(parseInt(req.params.id));
     if (!bill) {
       return res.status(404).json({ message: "Bill not found" });
@@ -375,7 +387,7 @@ export async function registerRoutes(
     res.json(updated);
   });
 
-  app.post("/api/vendor-bills/:id/post", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/vendor-bills/:id/post", isAuthenticated, requirePermission("posting"), async (req: Request, res: Response) => {
     const bill = await storage.getVendorBillById(parseInt(req.params.id));
     if (!bill) {
       return res.status(404).json({ message: "Bill not found" });
@@ -399,7 +411,7 @@ export async function registerRoutes(
     res.json(updated);
   });
 
-  app.post("/api/vendor-bills/:id/record-payment", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/vendor-bills/:id/record-payment", isAuthenticated, requirePermission("create_payments"), async (req: Request, res: Response) => {
     const { amount, paymentDate, paymentMethod, reference } = req.body;
     const bill = await storage.getVendorBillById(parseInt(req.params.id));
     if (!bill) {
@@ -454,7 +466,7 @@ export async function registerRoutes(
   });
 
   // Multi-bill Payment Allocation
-  app.post("/api/payments/allocate", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/payments/allocate", isAuthenticated, requirePermission("create_payments"), async (req: Request, res: Response) => {
     const { paymentId, allocations } = req.body;
     
     if (!allocations || !Array.isArray(allocations) || allocations.length === 0) {
@@ -573,13 +585,13 @@ export async function registerRoutes(
   });
   
   // Get allocations for a payment
-  app.get("/api/payments/:id/allocations", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/payments/:id/allocations", isAuthenticated, requireAnyPermission("create_payments", "view_payment_status"), async (req: Request, res: Response) => {
     const allocations = await storage.getPaymentAllocations(parseInt(req.params.id));
     res.json(allocations);
   });
 
   // AP Aging Report
-  app.get("/api/ap-aging", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/ap-aging", isAuthenticated, requireAnyPermission("view_reports", "create_bills"), async (req: Request, res: Response) => {
     const aging = await storage.getAPAging();
     const totals = {
       current: aging.reduce((sum, a) => sum + parseFloat(a.current), 0).toFixed(2),
@@ -593,12 +605,21 @@ export async function registerRoutes(
   });
 
   // Invoices
-  app.get("/api/invoices", isAuthenticated, async (req: Request, res: Response) => {
-    const invoices = await storage.getInvoices();
+  // Invoices (AR) - requires create_invoices or view_invoices permission
+  // Scope-based filtering: sales_crm_owner only sees their own invoices
+  app.get("/api/invoices", isAuthenticated, requireAnyPermission("create_invoices", "view_invoices", "approve_invoices"), async (req: Request, res: Response) => {
+    let invoices = await storage.getInvoices();
+    
+    // Apply scope-based filtering
+    const scope = getScopeFilter(req.session.roleName || null, req.session.userId!);
+    if (scope.scope === 'own' || scope.scope === 'client') {
+      invoices = invoices.filter(inv => inv.createdBy === scope.userId);
+    }
+    
     res.json(invoices);
   });
 
-  app.get("/api/invoices/stats", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/invoices/stats", isAuthenticated, requireAnyPermission("create_invoices", "view_invoices", "approve_invoices"), async (req: Request, res: Response) => {
     const invoices = await storage.getInvoices();
     res.json({
       totalOutstanding: invoices.reduce((sum, i) => sum + (Number(i.totalAmount) - Number(i.paidAmount || 0)), 0) || 85400,
@@ -608,7 +629,7 @@ export async function registerRoutes(
     });
   });
 
-  app.post("/api/invoices", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/invoices", isAuthenticated, requireAnyPermission("create_invoices", "request_invoices"), async (req: Request, res: Response) => {
     try {
       const body = {
         ...req.body,
@@ -634,7 +655,7 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/invoices/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/invoices/:id", isAuthenticated, requirePermission("create_invoices"), async (req: Request, res: Response) => {
     const body = { ...req.body };
     if (body.invoiceDate) body.invoiceDate = new Date(body.invoiceDate);
     if (body.dueDate) body.dueDate = new Date(body.dueDate);
@@ -650,12 +671,12 @@ export async function registerRoutes(
   });
 
   // Invoice Line Items
-  app.get("/api/invoices/:id/line-items", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/invoices/:id/line-items", isAuthenticated, requireAnyPermission("create_invoices", "view_invoices"), async (req: Request, res: Response) => {
     const items = await storage.getLineItemsForInvoice(parseInt(req.params.id));
     res.json(items);
   });
 
-  app.post("/api/invoices/:id/line-items", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/invoices/:id/line-items", isAuthenticated, requirePermission("create_invoices"), async (req: Request, res: Response) => {
     try {
       const invoiceId = parseInt(req.params.id);
       const item = await storage.createLineItem({
@@ -679,7 +700,7 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/invoices/:invoiceId/line-items/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/invoices/:invoiceId/line-items/:id", isAuthenticated, requirePermission("create_invoices"), async (req: Request, res: Response) => {
     try {
       const invoiceId = parseInt(req.params.invoiceId);
       const itemId = parseInt(req.params.id);
@@ -701,7 +722,7 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/invoices/:invoiceId/line-items/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.delete("/api/invoices/:invoiceId/line-items/:id", isAuthenticated, requirePermission("create_invoices"), async (req: Request, res: Response) => {
     try {
       const invoiceId = parseInt(req.params.invoiceId);
       await storage.deleteLineItem(parseInt(req.params.id));
@@ -723,7 +744,7 @@ export async function registerRoutes(
   });
 
   // Invoice Workflow - Submit for Approval
-  app.post("/api/invoices/:id/submit", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/invoices/:id/submit", isAuthenticated, requirePermission("create_invoices"), async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);
       const invoice = await storage.getInvoiceById(id);
@@ -754,7 +775,7 @@ export async function registerRoutes(
   });
 
   // Invoice Workflow - Approve
-  app.post("/api/invoices/:id/approve", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/invoices/:id/approve", isAuthenticated, requirePermission("approve_invoices"), async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);
       const invoice = await storage.getInvoiceById(id);
@@ -783,7 +804,7 @@ export async function registerRoutes(
   });
 
   // Invoice Workflow - Reject
-  app.post("/api/invoices/:id/reject", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/invoices/:id/reject", isAuthenticated, requirePermission("approve_invoices"), async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);
       const invoice = await storage.getInvoiceById(id);
@@ -806,7 +827,7 @@ export async function registerRoutes(
   });
 
   // Invoice Workflow - Send
-  app.post("/api/invoices/:id/send", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/invoices/:id/send", isAuthenticated, requirePermission("create_invoices"), async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);
       const invoice = await storage.getInvoiceById(id);
@@ -848,7 +869,7 @@ export async function registerRoutes(
   });
 
   // Invoice Workflow - Record Payment
-  app.post("/api/invoices/:id/record-payment", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/invoices/:id/record-payment", isAuthenticated, requirePermission("create_payments"), async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);
       const invoice = await storage.getInvoiceById(id);
@@ -906,7 +927,7 @@ export async function registerRoutes(
   });
 
   // AR Aging Report
-  app.get("/api/ar-aging", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/ar-aging", isAuthenticated, requireAnyPermission("view_reports", "create_invoices"), async (req: Request, res: Response) => {
     const aging = await storage.getARAging();
     res.json(aging);
   });
@@ -1114,12 +1135,21 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Payments
-  app.get("/api/payments", isAuthenticated, async (req: Request, res: Response) => {
-    const payments = await storage.getPayments();
+  // Payments - requires create_payments or view_payment_status permission
+  // Scope-based filtering applied
+  app.get("/api/payments", isAuthenticated, requireAnyPermission("create_payments", "view_payment_status"), async (req: Request, res: Response) => {
+    let payments = await storage.getPayments();
+    
+    // Apply scope-based filtering
+    const scope = getScopeFilter(req.session.roleName || null, req.session.userId!);
+    if (scope.scope === 'own') {
+      payments = payments.filter(p => p.createdBy === scope.userId);
+    }
+    
     res.json(payments);
   });
 
-  app.get("/api/payments/stats", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/payments/stats", isAuthenticated, requireAnyPermission("create_payments", "view_payment_status"), async (req: Request, res: Response) => {
     const payments = await storage.getPayments();
     const incoming = payments.filter(p => p.paymentType === "incoming");
     const outgoing = payments.filter(p => p.paymentType === "outgoing");
@@ -1131,7 +1161,7 @@ Keep it brief, professional, and courteous.`;
     });
   });
 
-  app.post("/api/payments", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/payments", isAuthenticated, requirePermission("create_payments"), async (req: Request, res: Response) => {
     try {
       const validatedData = insertPaymentSchema.parse({
         ...req.body,
@@ -1154,7 +1184,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.patch("/api/payments/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/payments/:id", isAuthenticated, requirePermission("create_payments"), async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);
       const payment = await storage.getPaymentById(id);
@@ -1196,12 +1226,13 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Journals
-  app.get("/api/journals", isAuthenticated, async (req: Request, res: Response) => {
+  // Journals - requires create_journals or approve_journals permission  
+  app.get("/api/journals", isAuthenticated, requireAnyPermission("create_journals", "approve_journals"), async (req: Request, res: Response) => {
     const journals = await storage.getJournals();
     res.json(journals);
   });
 
-  app.get("/api/journals/stats", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/journals/stats", isAuthenticated, requireAnyPermission("create_journals", "approve_journals"), async (req: Request, res: Response) => {
     const journals = await storage.getJournals();
     res.json({
       totalDraft: journals.filter(j => j.status === "draft").length || 5,
@@ -1211,7 +1242,7 @@ Keep it brief, professional, and courteous.`;
     });
   });
 
-  app.post("/api/journals", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/journals", isAuthenticated, requirePermission("create_journals"), async (req: Request, res: Response) => {
     try {
       const { lines, ...headerData } = req.body;
       
@@ -1254,7 +1285,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.get("/api/journals/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/journals/:id", isAuthenticated, requireAnyPermission("create_journals", "approve_journals"), async (req: Request, res: Response) => {
     const journal = await storage.getJournalById(parseInt(req.params.id));
     if (!journal) {
       return res.status(404).json({ message: "Journal not found" });
@@ -1262,12 +1293,12 @@ Keep it brief, professional, and courteous.`;
     res.json(journal);
   });
 
-  app.get("/api/journals/:id/lines", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/journals/:id/lines", isAuthenticated, requireAnyPermission("create_journals", "approve_journals"), async (req: Request, res: Response) => {
     const lines = await storage.getJournalLines(parseInt(req.params.id));
     res.json(lines);
   });
 
-  app.post("/api/journals/:id/submit", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/journals/:id/submit", isAuthenticated, requirePermission("create_journals"), async (req: Request, res: Response) => {
     const result = await journalService.submitForReview(
       parseInt(req.params.id),
       req.session.userId!
@@ -1279,7 +1310,7 @@ Keep it brief, professional, and courteous.`;
     res.json(journal);
   });
 
-  app.post("/api/journals/:id/approve", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/journals/:id/approve", isAuthenticated, requirePermission("approve_journals"), async (req: Request, res: Response) => {
     const result = await journalService.approveJournal(
       parseInt(req.params.id),
       req.session.userId!
@@ -1291,7 +1322,7 @@ Keep it brief, professional, and courteous.`;
     res.json(journal);
   });
 
-  app.post("/api/journals/:id/post", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/journals/:id/post", isAuthenticated, requirePermission("posting"), async (req: Request, res: Response) => {
     const result = await journalService.postJournal(
       parseInt(req.params.id),
       req.session.userId!
@@ -1303,7 +1334,7 @@ Keep it brief, professional, and courteous.`;
     res.json(journal);
   });
 
-  app.post("/api/journals/:id/reverse", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/journals/:id/reverse", isAuthenticated, requirePermission("posting"), async (req: Request, res: Response) => {
     const result = await journalService.reverseJournal(
       parseInt(req.params.id),
       req.session.userId!,
@@ -1315,7 +1346,7 @@ Keep it brief, professional, and courteous.`;
     res.json({ original: await storage.getJournalById(parseInt(req.params.id)), reversal: result.reversalJournal });
   });
 
-  app.delete("/api/journals/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.delete("/api/journals/:id", isAuthenticated, requirePermission("create_journals"), async (req: Request, res: Response) => {
     const journal = await storage.getJournalById(parseInt(req.params.id));
     if (!journal) {
       return res.status(404).json({ message: "Journal not found" });
@@ -1334,7 +1365,7 @@ Keep it brief, professional, and courteous.`;
     res.json({ success: true });
   });
 
-  app.post("/api/journals/generate/from-bill/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/journals/generate/from-bill/:id", isAuthenticated, requirePermission("create_journals"), async (req: Request, res: Response) => {
     const result = await journalService.generateFromVendorBill(
       parseInt(req.params.id),
       req.session.userId!
@@ -1345,7 +1376,7 @@ Keep it brief, professional, and courteous.`;
     res.json(result.journal);
   });
 
-  app.post("/api/journals/generate/from-invoice/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/journals/generate/from-invoice/:id", isAuthenticated, requirePermission("create_journals"), async (req: Request, res: Response) => {
     const result = await journalService.generateFromInvoice(
       parseInt(req.params.id),
       req.session.userId!
@@ -1356,7 +1387,7 @@ Keep it brief, professional, and courteous.`;
     res.json(result.journal);
   });
 
-  app.post("/api/journals/generate/from-payment/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/journals/generate/from-payment/:id", isAuthenticated, requirePermission("create_journals"), async (req: Request, res: Response) => {
     const result = await journalService.generateFromPayment(
       parseInt(req.params.id),
       req.session.userId!
@@ -1367,7 +1398,8 @@ Keep it brief, professional, and courteous.`;
     res.json(result.journal);
   });
 
-  app.get("/api/trial-balance", isAuthenticated, async (req: Request, res: Response) => {
+  // Trial Balance & Reports - requires view_reports permission
+  app.get("/api/trial-balance", isAuthenticated, requireAnyPermission("view_reports", "create_journals"), async (req: Request, res: Response) => {
     const periodId = req.query.periodId ? parseInt(req.query.periodId as string) : undefined;
     const trialBalance = await storage.getTrialBalance(periodId);
     const totalDebit = trialBalance.reduce((sum, item) => sum + parseFloat(item.debit), 0);
@@ -1383,7 +1415,8 @@ Keep it brief, professional, and courteous.`;
   // ============================================
   // Financial Statements
   // ============================================
-  app.get("/api/financial-statements", isAuthenticated, async (req: Request, res: Response) => {
+  // Financial Statements - requires view_reports or view_statements permission
+  app.get("/api/financial-statements", isAuthenticated, requireAnyPermission("view_reports", "view_statements", "statements"), async (req: Request, res: Response) => {
     const statements = await storage.getFinancialStatements();
     res.json(statements);
   });
@@ -1397,7 +1430,7 @@ Keep it brief, professional, and courteous.`;
     res.json(statement);
   });
 
-  app.post("/api/financial-statements", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/financial-statements", isAuthenticated, requirePermission("statements"), async (req: Request, res: Response) => {
     try {
       const statement = await storage.createFinancialStatement({
         ...req.body,
@@ -1419,7 +1452,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.patch("/api/financial-statements/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/financial-statements/:id", isAuthenticated, requirePermission("statements"), async (req: Request, res: Response) => {
     const id = parseInt(req.params.id);
     const existing = await storage.getFinancialStatementById(id);
     if (!existing) {
@@ -1437,7 +1470,7 @@ Keep it brief, professional, and courteous.`;
     res.json(updated);
   });
 
-  app.delete("/api/financial-statements/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.delete("/api/financial-statements/:id", isAuthenticated, requirePermission("statements"), async (req: Request, res: Response) => {
     const id = parseInt(req.params.id);
     const existing = await storage.getFinancialStatementById(id);
     if (!existing) {
@@ -1470,7 +1503,7 @@ Keep it brief, professional, and courteous.`;
     res.json(version);
   });
 
-  app.post("/api/financial-statements/:statementId/versions", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/financial-statements/:statementId/versions", isAuthenticated, requirePermission("statements"), async (req: Request, res: Response) => {
     try {
       const statementId = parseInt(req.params.statementId);
       const statement = await storage.getFinancialStatementById(statementId);
@@ -1508,7 +1541,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.patch("/api/statement-versions/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/statement-versions/:id", isAuthenticated, requirePermission("statements"), async (req: Request, res: Response) => {
     const id = parseInt(req.params.id);
     const existing = await storage.getStatementVersionById(id);
     if (!existing) {
@@ -1541,7 +1574,7 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Generate Statement Data
-  app.post("/api/financial-statements/:statementId/generate", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/financial-statements/:statementId/generate", isAuthenticated, requirePermission("statements"), async (req: Request, res: Response) => {
     const statementId = parseInt(req.params.statementId);
     const statement = await storage.getFinancialStatementById(statementId);
     if (!statement) {
@@ -1880,12 +1913,21 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Budgets
-  app.get("/api/budgets", isAuthenticated, async (req: Request, res: Response) => {
-    const budgets = await storage.getBudgets();
+  // Budgets - requires manage_budgets or view_budgets permission
+  // Scope-based filtering: project_owner only sees their budgets
+  app.get("/api/budgets", isAuthenticated, requireAnyPermission("manage_budgets", "view_budgets", "view_project_budgets"), async (req: Request, res: Response) => {
+    let budgets = await storage.getBudgets();
+    
+    // Apply scope-based filtering for project owners
+    const scope = getScopeFilter(req.session.roleName || null, req.session.userId!);
+    if (scope.scope === 'project') {
+      budgets = budgets.filter(b => b.createdBy === scope.userId);
+    }
+    
     res.json(budgets);
   });
 
-  app.post("/api/budgets", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/budgets", isAuthenticated, requirePermission("manage_budgets"), async (req: Request, res: Response) => {
     try {
       const validatedData = insertBudgetSchema.parse({
         ...req.body,
@@ -1909,7 +1951,7 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Update budget commentary
-  app.patch("/api/budgets/:id/commentary", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/budgets/:id/commentary", isAuthenticated, requirePermission("manage_budgets"), async (req: Request, res: Response) => {
     try {
       const budgetId = parseInt(req.params.id);
       const { varianceCommentary } = req.body;
@@ -1947,20 +1989,21 @@ Keep it brief, professional, and courteous.`;
   // ============================================
   
   // Get bank statements
-  app.get("/api/bank-statements", isAuthenticated, async (req: Request, res: Response) => {
+  // Bank Reconciliation - requires manage_reconciliation permission
+  app.get("/api/bank-statements", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
     const statements = await storage.getBankStatements();
     res.json(statements);
   });
 
   // Get bank transactions (optionally filtered by statement)
-  app.get("/api/bank-transactions", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/bank-transactions", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
     const statementId = req.query.statementId ? parseInt(req.query.statementId as string) : undefined;
     const transactions = await storage.getBankTransactions(statementId);
     res.json(transactions);
   });
 
   // Get reconciliation stats
-  app.get("/api/reconciliation/stats", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/reconciliation/stats", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
     const transactions = await storage.getBankTransactions();
     const matched = transactions.filter(t => t.matchStatus === "matched").length;
     const unmatched = transactions.filter(t => t.matchStatus === "unmatched").length;
@@ -1977,7 +2020,7 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Import bank statement from CSV
-  app.post("/api/bank-statements/import", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/bank-statements/import", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
     try {
       const { bankName, accountNumber, statementDate, transactions } = req.body;
       
@@ -2024,7 +2067,7 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Auto-match transactions
-  app.post("/api/reconciliation/auto-match", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/reconciliation/auto-match", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
     try {
       const unmatched = await storage.getUnmatchedBankTransactions();
       const payments = await storage.getPayments();
@@ -2088,7 +2131,7 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Get match suggestions for a specific transaction
-  app.get("/api/bank-transactions/:id/suggestions", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/bank-transactions/:id/suggestions", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
     try {
       const transaction = await storage.getBankTransactionById(parseInt(req.params.id));
       if (!transaction) {
@@ -2237,7 +2280,7 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Match a transaction to a payment
-  app.post("/api/bank-transactions/:id/match", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/bank-transactions/:id/match", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
     try {
       const transactionId = parseInt(req.params.id);
       const { paymentId } = req.body;
@@ -2279,7 +2322,7 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Mark transaction as exception
-  app.post("/api/bank-transactions/:id/exception", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/bank-transactions/:id/exception", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
     try {
       const transactionId = parseInt(req.params.id);
       const { reason } = req.body;
@@ -2309,7 +2352,7 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Create payment from unmatched bank transaction
-  app.post("/api/bank-transactions/:id/create-payment", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/bank-transactions/:id/create-payment", isAuthenticated, requireAnyPermission("manage_reconciliation", "create_payments"), async (req: Request, res: Response) => {
     try {
       const transactionId = parseInt(req.params.id);
       const transaction = await storage.getBankTransactionById(transactionId);
@@ -2357,7 +2400,7 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Unmatch a transaction
-  app.post("/api/bank-transactions/:id/unmatch", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/bank-transactions/:id/unmatch", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
     try {
       const transactionId = parseInt(req.params.id);
       const transaction = await storage.getBankTransactionById(transactionId);
@@ -2385,12 +2428,13 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Close Cycles
-  app.get("/api/close-cycles", isAuthenticated, async (req: Request, res: Response) => {
+  // Period Close - requires manage_close or close permission
+  app.get("/api/close-cycles", isAuthenticated, requireAnyPermission("manage_close", "close"), async (req: Request, res: Response) => {
     const cycles = await storage.getCloseCycles();
     res.json(cycles);
   });
 
-  app.post("/api/close-cycles", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/close-cycles", isAuthenticated, requirePermission("manage_close"), async (req: Request, res: Response) => {
     try {
       const { name, periodType, periodStart, periodEnd, tasks } = req.body;
       
@@ -2441,7 +2485,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.patch("/api/close-cycles/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/close-cycles/:id", isAuthenticated, requirePermission("manage_close"), async (req: Request, res: Response) => {
     try {
       const cycleId = parseInt(req.params.id);
       const updates = req.body;
@@ -2482,13 +2526,13 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.get("/api/close-tasks", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/close-tasks", isAuthenticated, requireAnyPermission("manage_close", "close"), async (req: Request, res: Response) => {
     const cycleId = req.query.cycleId ? parseInt(req.query.cycleId as string) : undefined;
     const tasks = await storage.getCloseTasks(cycleId);
     res.json(tasks);
   });
 
-  app.patch("/api/close-tasks/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/close-tasks/:id", isAuthenticated, requirePermission("manage_close"), async (req: Request, res: Response) => {
     try {
       const taskId = parseInt(req.params.id);
       const updates = req.body;
@@ -2520,7 +2564,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.get("/api/close-tasks/:id/evidence", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/close-tasks/:id/evidence", isAuthenticated, requireAnyPermission("manage_close", "close"), async (req: Request, res: Response) => {
     try {
       const taskId = parseInt(req.params.id);
       const evidence = await storage.getCloseEvidence(taskId);
@@ -2531,7 +2575,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.post("/api/close-tasks/:id/evidence", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/close-tasks/:id/evidence", isAuthenticated, requirePermission("manage_close"), async (req: Request, res: Response) => {
     try {
       const taskId = parseInt(req.params.id);
       const { documentId, description } = req.body;
@@ -2562,7 +2606,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.get("/api/close-cycles/:id/readiness", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/close-cycles/:id/readiness", isAuthenticated, requireAnyPermission("manage_close", "close"), async (req: Request, res: Response) => {
     try {
       const cycleId = parseInt(req.params.id);
       const cycle = await storage.getCloseCycleById(cycleId);
@@ -2614,12 +2658,13 @@ Keep it brief, professional, and courteous.`;
   // ============================================
   // Compliance Tracker
   // ============================================
-  app.get("/api/compliance/categories", isAuthenticated, async (req: Request, res: Response) => {
+  // Compliance Tracker - view_audit covers compliance viewing
+  app.get("/api/compliance/categories", isAuthenticated, requireAnyPermission("view_audit", "config"), async (req: Request, res: Response) => {
     const categories = await storage.getComplianceCategories();
     res.json(categories);
   });
 
-  app.post("/api/compliance/categories", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/compliance/categories", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
     try {
       const { name, description, color } = req.body;
       if (!name) {
@@ -2640,12 +2685,12 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.get("/api/compliance/items", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/compliance/items", isAuthenticated, requireAnyPermission("view_audit", "config"), async (req: Request, res: Response) => {
     const items = await storage.getComplianceItems();
     res.json(items);
   });
 
-  app.get("/api/compliance/items/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/compliance/items/:id", isAuthenticated, requireAnyPermission("view_audit", "config"), async (req: Request, res: Response) => {
     const item = await storage.getComplianceItemById(parseInt(req.params.id));
     if (!item) {
       return res.status(404).json({ message: "Item not found" });
@@ -2653,7 +2698,7 @@ Keep it brief, professional, and courteous.`;
     res.json(item);
   });
 
-  app.post("/api/compliance/items", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/compliance/items", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
     try {
       const { name, description, categoryId, filingType, frequency, dueDate, reminderDays, escalationDays, assigneeId, priority, notes } = req.body;
       
@@ -2701,7 +2746,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.patch("/api/compliance/items/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.patch("/api/compliance/items/:id", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
     try {
       const itemId = parseInt(req.params.id);
       const updates = req.body;
@@ -2737,7 +2782,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.get("/api/compliance/items/:id/evidence", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/compliance/items/:id/evidence", isAuthenticated, requireAnyPermission("view_audit", "config"), async (req: Request, res: Response) => {
     try {
       const itemId = parseInt(req.params.id);
       const evidence = await storage.getComplianceEvidence(itemId);
@@ -2748,7 +2793,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.post("/api/compliance/items/:id/evidence", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/compliance/items/:id/evidence", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
     try {
       const itemId = parseInt(req.params.id);
       const { documentId, description } = req.body;
@@ -2779,7 +2824,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.get("/api/compliance/stats", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/compliance/stats", isAuthenticated, requireAnyPermission("view_audit", "config"), async (req: Request, res: Response) => {
     try {
       const items = await storage.getComplianceItems();
       const now = new Date();
@@ -2817,7 +2862,7 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.get("/api/compliance/calendar", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/compliance/calendar", isAuthenticated, requireAnyPermission("view_audit", "config"), async (req: Request, res: Response) => {
     try {
       const { month, year } = req.query;
       const items = await storage.getComplianceItems();
@@ -2850,12 +2895,13 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Approvals
-  app.get("/api/approvals", isAuthenticated, async (req: Request, res: Response) => {
+  // Approvals - requires approvals permission
+  app.get("/api/approvals", isAuthenticated, requireAnyPermission("approvals", "approve_bills", "approve_invoices", "approve_journals"), async (req: Request, res: Response) => {
     const approvals = await storage.getApprovalRequests();
     res.json(approvals);
   });
 
-  app.post("/api/approvals/:id/approve", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/approvals/:id/approve", isAuthenticated, requireAnyPermission("approvals", "approve_bills", "approve_invoices", "approve_journals"), async (req: Request, res: Response) => {
     const approval = await storage.updateApprovalRequest(parseInt(req.params.id), {
       status: "approved",
       approverId: req.session.userId,
@@ -2870,7 +2916,7 @@ Keep it brief, professional, and courteous.`;
     res.json(approval);
   });
 
-  app.post("/api/approvals/:id/reject", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/approvals/:id/reject", isAuthenticated, requireAnyPermission("approvals", "approve_bills", "approve_invoices", "approve_journals"), async (req: Request, res: Response) => {
     const approval = await storage.updateApprovalRequest(parseInt(req.params.id), {
       status: "rejected",
       approverId: req.session.userId,
@@ -2887,7 +2933,8 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Audit Logs
-  app.get("/api/audit-logs", isAuthenticated, async (req: Request, res: Response) => {
+  // Audit Logs - requires view_audit or export_audit permission
+  app.get("/api/audit-logs", isAuthenticated, requirePermission("view_audit"), async (req: Request, res: Response) => {
     const { startDate, endDate, action, entityType, userId } = req.query;
     
     let logs = await storage.getAuditLogs();
@@ -2916,7 +2963,7 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Export audit logs as CSV
-  app.get("/api/audit-logs/export", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/audit-logs/export", isAuthenticated, requireAnyPermission("view_audit", "export_audit"), async (req: Request, res: Response) => {
     const { startDate, endDate, action, entityType, format = "csv" } = req.query;
     
     let logs = await storage.getAuditLogs();
@@ -2962,7 +3009,7 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Get unique values for filter dropdowns
-  app.get("/api/audit-logs/filters", isAuthenticated, async (req: Request, res: Response) => {
+  app.get("/api/audit-logs/filters", isAuthenticated, requirePermission("view_audit"), async (req: Request, res: Response) => {
     const logs = await storage.getAuditLogs();
     
     const actions = Array.from(new Set(logs.map(log => log.action))).sort();
@@ -2973,8 +3020,20 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Documents
+  // Documents - with ACL enforcement for access
+  // Finance roles can view all documents, others filtered by ACL
   app.get("/api/documents", isAuthenticated, async (req: Request, res: Response) => {
-    const documents = await storage.getDocuments();
+    let documents = await storage.getDocuments();
+    
+    // Apply document ACL filtering for non-finance roles
+    const scope = getScopeFilter(req.session.roleName || null, req.session.userId!);
+    if (scope.scope !== 'all') {
+      documents = documents.filter(doc => {
+        const docAccessRoles = doc.accessRoles || [];
+        return docAccessRoles.length === 0 || checkDocumentAccess(docAccessRoles, req.session.roleName || null);
+      });
+    }
+    
     res.json(documents);
   });
 
@@ -2995,6 +3054,13 @@ Keep it brief, professional, and courteous.`;
     if (!doc) {
       return res.status(404).json({ message: "Document not found" });
     }
+    
+    // Document ACL enforcement
+    const docAccessRoles = doc.accessRoles || [];
+    if (docAccessRoles.length > 0 && !checkDocumentAccess(docAccessRoles, req.session.roleName || null)) {
+      return res.status(403).json({ message: "Access denied to this document" });
+    }
+    
     await storage.createAuditLog({
       userId: req.session.userId,
       action: "view_document",
@@ -3004,7 +3070,7 @@ Keep it brief, professional, and courteous.`;
     res.json(doc);
   });
 
-  app.post("/api/documents/upload", isAuthenticated, upload.single("file"), async (req: Request, res: Response) => {
+  app.post("/api/documents/upload", isAuthenticated, requireAnyPermission("create_bills", "create_invoices", "config"), upload.single("file"), async (req: Request, res: Response) => {
     try {
       if (!req.file) {
         return res.status(400).json({ message: "No file uploaded" });
@@ -3049,11 +3115,17 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.post("/api/documents/:id/process", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/documents/:id/process", isAuthenticated, requireAnyPermission("create_bills", "create_invoices", "config"), async (req: Request, res: Response) => {
     try {
       const doc = await storage.getDocumentById(parseInt(req.params.id));
       if (!doc) {
         return res.status(404).json({ message: "Document not found" });
+      }
+
+      // Check document ACL
+      const docAccessRoles = doc.accessRoles || [];
+      if (docAccessRoles.length > 0 && !checkDocumentAccess(docAccessRoles, req.session.roleName || null)) {
+        return res.status(403).json({ message: "Access denied: insufficient document permissions" });
       }
 
       await storage.updateDocument(doc.id, { status: "classifying" });
@@ -3126,9 +3198,20 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
-  app.post("/api/documents/:id/link", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/documents/:id/link", isAuthenticated, requireAnyPermission("create_bills", "create_invoices", "config"), async (req: Request, res: Response) => {
+    const doc = await storage.getDocumentById(parseInt(req.params.id));
+    if (!doc) {
+      return res.status(404).json({ message: "Document not found" });
+    }
+    
+    // Check document ACL
+    const docAccessRoles = doc.accessRoles || [];
+    if (docAccessRoles.length > 0 && !checkDocumentAccess(docAccessRoles, req.session.roleName || null)) {
+      return res.status(403).json({ message: "Access denied: insufficient document permissions" });
+    }
+    
     const { entityType, entityId } = req.body;
-    const doc = await storage.updateDocument(parseInt(req.params.id), {
+    const updatedDoc = await storage.updateDocument(parseInt(req.params.id), {
       linkedEntityType: entityType,
       linkedEntityId: entityId,
       status: "linked",
@@ -3137,15 +3220,26 @@ Keep it brief, professional, and courteous.`;
       userId: req.session.userId,
       action: "link_document",
       entityType: "document",
-      entityId: doc.id,
+      entityId: updatedDoc.id,
       newValues: { linkedTo: `${entityType}:${entityId}` },
     });
-    res.json(doc);
+    res.json(updatedDoc);
   });
 
-  app.post("/api/documents/:id/review", isAuthenticated, async (req: Request, res: Response) => {
+  app.post("/api/documents/:id/review", isAuthenticated, requirePermission("review"), async (req: Request, res: Response) => {
+    const doc = await storage.getDocumentById(parseInt(req.params.id));
+    if (!doc) {
+      return res.status(404).json({ message: "Document not found" });
+    }
+    
+    // Check document ACL
+    const docAccessRoles = doc.accessRoles || [];
+    if (docAccessRoles.length > 0 && !checkDocumentAccess(docAccessRoles, req.session.roleName || null)) {
+      return res.status(403).json({ message: "Access denied: insufficient document permissions" });
+    }
+    
     const { approved, corrections } = req.body;
-    const doc = await storage.updateDocument(parseInt(req.params.id), {
+    const updatedDoc = await storage.updateDocument(parseInt(req.params.id), {
       status: approved ? "reviewed" : "exception",
       reviewedBy: req.session.userId,
       reviewedAt: new Date(),
@@ -3155,15 +3249,21 @@ Keep it brief, professional, and courteous.`;
       userId: req.session.userId,
       action: approved ? "approve_document" : "reject_document",
       entityType: "document",
-      entityId: doc.id,
+      entityId: updatedDoc.id,
     });
-    res.json(doc);
+    res.json(updatedDoc);
   });
 
-  app.delete("/api/documents/:id", isAuthenticated, async (req: Request, res: Response) => {
+  app.delete("/api/documents/:id", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
     const doc = await storage.getDocumentById(parseInt(req.params.id));
     if (!doc) {
       return res.status(404).json({ message: "Document not found" });
+    }
+    
+    // Check document ACL
+    const docAccessRoles = doc.accessRoles || [];
+    if (docAccessRoles.length > 0 && !checkDocumentAccess(docAccessRoles, req.session.roleName || null)) {
+      return res.status(403).json({ message: "Access denied: insufficient document permissions" });
     }
     if (doc.filePath && fs.existsSync(doc.filePath)) {
       fs.unlinkSync(doc.filePath);
@@ -3183,6 +3283,13 @@ Keep it brief, professional, and courteous.`;
     if (!doc || !doc.filePath || !fs.existsSync(doc.filePath)) {
       return res.status(404).json({ message: "File not found" });
     }
+    
+    // Document ACL enforcement for downloads
+    const docAccessRoles = doc.accessRoles || [];
+    if (docAccessRoles.length > 0 && !checkDocumentAccess(docAccessRoles, req.session.roleName || null)) {
+      return res.status(403).json({ message: "Access denied to download this document" });
+    }
+    
     await storage.createAuditLog({
       userId: req.session.userId,
       action: "download_document",

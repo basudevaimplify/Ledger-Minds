@@ -30,36 +30,49 @@ export const users = pgTable("users", {
 });
 
 // Role definitions for RBAC
+// Scopes: ORG (finance_admin), PROJECT (project_owner), CLIENT (sales_crm), READ-ONLY (leadership/investor)
 export const ROLE_PERMISSIONS = {
   finance_admin: [
+    // Core permissions
     "config", "review", "approvals", "posting", "close", "statements", "reporting",
-    "view_dashboard", "manage_coa", "manage_vendors", "manage_customers",
+    // Dashboard & Views  
+    "view_dashboard", "view_reports", "view_statements", "view_budgets",
+    // Master Data
+    "manage_coa", "manage_vendors", "manage_customers",
+    // Transactional - Create
     "create_bills", "create_invoices", "create_journals", "create_payments",
-    "manage_budgets", "manage_reconciliation", "manage_close", "view_audit",
+    "view_bills", "view_invoices",
+    // Approvals
+    "approve_bills", "approve_invoices", "approve_journals", "approve_payments",
+    // Management
+    "manage_budgets", "manage_reconciliation", "manage_close", 
+    // Audit
+    "view_audit", "export_audit",
   ],
   finance_approver: [
     "approvals", "view_dashboard", "review",
     "approve_bills", "approve_invoices", "approve_journals", "approve_payments",
+    "view_bills", "view_invoices", "view_reports",
     "view_audit",
   ],
   project_owner: [
     "view_dashboard", "approve_project_invoices", "view_project_budgets",
-    "view_invoices", "view_bills",
+    "view_invoices", "view_bills", "create_bills",
   ],
   sales_crm_owner: [
     "view_dashboard", "request_invoices", "view_payment_status",
-    "view_customers", "view_invoices",
+    "view_customers", "view_invoices", "create_invoices",
   ],
   leadership: [
     "view_dashboard", "view_statements", "approve_high_value",
-    "view_reports", "view_budgets",
+    "view_reports", "view_budgets", "view_invoices", "view_bills",
   ],
   investor: [
-    "view_investor_pack",
+    "view_investor_pack", "view_statements",
   ],
   platform_admin: [
     "manage_rbac", "manage_integrations", "export_audit", "manage_users",
-    "view_audit", "config",
+    "view_audit", "config", "view_dashboard",
   ],
   employee: [
     "view_dashboard", "submit_expenses", "view_own_data",
