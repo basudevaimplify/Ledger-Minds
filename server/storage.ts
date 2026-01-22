@@ -22,6 +22,10 @@ import {
   closeCycles,
   closeTasks,
   closeEvidence,
+  complianceCategories,
+  complianceItems,
+  complianceEvidence,
+  complianceReminders,
   approvalRequests,
   auditLogs,
   financeChatMessages,
@@ -62,6 +66,14 @@ import {
   type InsertCloseTask,
   type CloseEvidence,
   type InsertCloseEvidence,
+  type ComplianceCategory,
+  type InsertComplianceCategory,
+  type ComplianceItem,
+  type InsertComplianceItem,
+  type ComplianceEvidence,
+  type InsertComplianceEvidence,
+  type ComplianceReminder,
+  type InsertComplianceReminder,
   type ApprovalRequest,
   type InsertApprovalRequest,
   type ApprovalRule,
@@ -183,6 +195,20 @@ export interface IStorage {
   updateCloseTask(id: number, task: Partial<InsertCloseTask>): Promise<CloseTask>;
   getCloseEvidence(taskId: number): Promise<CloseEvidence[]>;
   createCloseEvidence(evidence: InsertCloseEvidence): Promise<CloseEvidence>;
+  
+  // Compliance
+  getComplianceCategories(): Promise<ComplianceCategory[]>;
+  createComplianceCategory(category: InsertComplianceCategory): Promise<ComplianceCategory>;
+  updateComplianceCategory(id: number, category: Partial<InsertComplianceCategory>): Promise<ComplianceCategory>;
+  getComplianceItems(): Promise<ComplianceItem[]>;
+  getComplianceItemById(id: number): Promise<ComplianceItem | undefined>;
+  createComplianceItem(item: InsertComplianceItem): Promise<ComplianceItem>;
+  updateComplianceItem(id: number, item: Partial<InsertComplianceItem>): Promise<ComplianceItem>;
+  getComplianceEvidence(itemId: number): Promise<ComplianceEvidence[]>;
+  createComplianceEvidence(evidence: InsertComplianceEvidence): Promise<ComplianceEvidence>;
+  getComplianceReminders(itemId?: number): Promise<ComplianceReminder[]>;
+  createComplianceReminder(reminder: InsertComplianceReminder): Promise<ComplianceReminder>;
+  updateComplianceReminder(id: number, reminder: Partial<InsertComplianceReminder>): Promise<ComplianceReminder>;
   
   // Approvals
   getApprovalRequests(): Promise<ApprovalRequest[]>;
@@ -682,6 +708,66 @@ export class DatabaseStorage implements IStorage {
   async createCloseEvidence(evidence: InsertCloseEvidence): Promise<CloseEvidence> {
     const [created] = await db.insert(closeEvidence).values(evidence).returning();
     return created;
+  }
+
+  // Compliance
+  async getComplianceCategories(): Promise<ComplianceCategory[]> {
+    return db.select().from(complianceCategories).orderBy(complianceCategories.name);
+  }
+
+  async createComplianceCategory(category: InsertComplianceCategory): Promise<ComplianceCategory> {
+    const [created] = await db.insert(complianceCategories).values(category).returning();
+    return created;
+  }
+
+  async updateComplianceCategory(id: number, category: Partial<InsertComplianceCategory>): Promise<ComplianceCategory> {
+    const [updated] = await db.update(complianceCategories).set(category).where(eq(complianceCategories.id, id)).returning();
+    return updated;
+  }
+
+  async getComplianceItems(): Promise<ComplianceItem[]> {
+    return db.select().from(complianceItems).orderBy(complianceItems.dueDate);
+  }
+
+  async getComplianceItemById(id: number): Promise<ComplianceItem | undefined> {
+    const [item] = await db.select().from(complianceItems).where(eq(complianceItems.id, id));
+    return item;
+  }
+
+  async createComplianceItem(item: InsertComplianceItem): Promise<ComplianceItem> {
+    const [created] = await db.insert(complianceItems).values(item).returning();
+    return created;
+  }
+
+  async updateComplianceItem(id: number, item: Partial<InsertComplianceItem>): Promise<ComplianceItem> {
+    const [updated] = await db.update(complianceItems).set({ ...item, updatedAt: new Date() }).where(eq(complianceItems.id, id)).returning();
+    return updated;
+  }
+
+  async getComplianceEvidence(itemId: number): Promise<ComplianceEvidence[]> {
+    return db.select().from(complianceEvidence).where(eq(complianceEvidence.complianceItemId, itemId)).orderBy(desc(complianceEvidence.createdAt));
+  }
+
+  async createComplianceEvidence(evidence: InsertComplianceEvidence): Promise<ComplianceEvidence> {
+    const [created] = await db.insert(complianceEvidence).values(evidence).returning();
+    return created;
+  }
+
+  async getComplianceReminders(itemId?: number): Promise<ComplianceReminder[]> {
+    if (itemId) {
+      return db.select().from(complianceReminders).where(eq(complianceReminders.complianceItemId, itemId)).orderBy(complianceReminders.scheduledFor);
+    }
+    return db.select().from(complianceReminders).orderBy(complianceReminders.scheduledFor);
+  }
+
+  async createComplianceReminder(reminder: InsertComplianceReminder): Promise<ComplianceReminder> {
+    const [created] = await db.insert(complianceReminders).values(reminder).returning();
+    return created;
+  }
+
+  async updateComplianceReminder(id: number, reminder: Partial<InsertComplianceReminder>): Promise<ComplianceReminder> {
+    const [updated] = await db.update(complianceReminders).set(reminder).where(eq(complianceReminders.id, id)).returning();
+    return updated;
   }
 
   // Approvals

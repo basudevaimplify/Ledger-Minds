@@ -402,6 +402,59 @@ export const closeEvidence = pgTable("close_evidence", {
 });
 
 // ============================================
+// Compliance Tracker
+// ============================================
+export const complianceCategories = pgTable("compliance_categories", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description"),
+  color: text("color").default("#6366f1"), // For calendar display
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const complianceItems = pgTable("compliance_items", {
+  id: serial("id").primaryKey(),
+  categoryId: integer("category_id").references(() => complianceCategories.id),
+  name: text("name").notNull(),
+  description: text("description"),
+  filingType: text("filing_type").notNull(), // tax_filing, regulatory_report, license_renewal, audit, etc.
+  frequency: text("frequency").notNull(), // one_time, monthly, quarterly, annual
+  dueDate: timestamp("due_date").notNull(),
+  reminderDays: integer("reminder_days").default(7), // Days before due date to remind
+  escalationDays: integer("escalation_days").default(3), // Days before due to escalate
+  assigneeId: varchar("assignee_id"),
+  status: text("status").default("pending").notNull(), // pending, in_progress, completed, overdue
+  completedAt: timestamp("completed_at"),
+  completedBy: varchar("completed_by"),
+  notes: text("notes"),
+  priority: text("priority").default("medium"), // low, medium, high, critical
+  recurrenceParentId: integer("recurrence_parent_id"), // For recurring items
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const complianceEvidence = pgTable("compliance_evidence", {
+  id: serial("id").primaryKey(),
+  complianceItemId: integer("compliance_item_id").notNull().references(() => complianceItems.id),
+  documentId: integer("document_id").references(() => documents.id),
+  description: text("description"),
+  uploadedBy: varchar("uploaded_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const complianceReminders = pgTable("compliance_reminders", {
+  id: serial("id").primaryKey(),
+  complianceItemId: integer("compliance_item_id").notNull().references(() => complianceItems.id),
+  reminderType: text("reminder_type").notNull(), // upcoming, due_soon, overdue, escalation
+  scheduledFor: timestamp("scheduled_for").notNull(),
+  sentAt: timestamp("sent_at"),
+  recipientId: varchar("recipient_id"),
+  message: text("message"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
 // Approval Rules Configuration
 // ============================================
 export const approvalRules = pgTable("approval_rules", {
@@ -570,6 +623,10 @@ export const insertBankTransactionSchema = createInsertSchema(bankTransactions).
 export const insertCloseCycleSchema = createInsertSchema(closeCycles).omit({ id: true, createdAt: true });
 export const insertCloseTaskSchema = createInsertSchema(closeTasks).omit({ id: true, createdAt: true });
 export const insertCloseEvidenceSchema = createInsertSchema(closeEvidence).omit({ id: true, createdAt: true });
+export const insertComplianceCategorySchema = createInsertSchema(complianceCategories).omit({ id: true, createdAt: true });
+export const insertComplianceItemSchema = createInsertSchema(complianceItems).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertComplianceEvidenceSchema = createInsertSchema(complianceEvidence).omit({ id: true, createdAt: true });
+export const insertComplianceReminderSchema = createInsertSchema(complianceReminders).omit({ id: true, createdAt: true });
 export const insertApprovalRequestSchema = createInsertSchema(approvalRequests).omit({ id: true, requestedAt: true });
 export const insertApprovalRuleSchema = createInsertSchema(approvalRules).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertFiscalPeriodSchema = createInsertSchema(fiscalPeriods).omit({ id: true, createdAt: true });
@@ -623,6 +680,14 @@ export type CloseTask = typeof closeTasks.$inferSelect;
 export type InsertCloseTask = z.infer<typeof insertCloseTaskSchema>;
 export type CloseEvidence = typeof closeEvidence.$inferSelect;
 export type InsertCloseEvidence = z.infer<typeof insertCloseEvidenceSchema>;
+export type ComplianceCategory = typeof complianceCategories.$inferSelect;
+export type InsertComplianceCategory = z.infer<typeof insertComplianceCategorySchema>;
+export type ComplianceItem = typeof complianceItems.$inferSelect;
+export type InsertComplianceItem = z.infer<typeof insertComplianceItemSchema>;
+export type ComplianceEvidence = typeof complianceEvidence.$inferSelect;
+export type InsertComplianceEvidence = z.infer<typeof insertComplianceEvidenceSchema>;
+export type ComplianceReminder = typeof complianceReminders.$inferSelect;
+export type InsertComplianceReminder = z.infer<typeof insertComplianceReminderSchema>;
 export type ApprovalRequest = typeof approvalRequests.$inferSelect;
 export type InsertApprovalRequest = z.infer<typeof insertApprovalRequestSchema>;
 export type ApprovalRule = typeof approvalRules.$inferSelect;
