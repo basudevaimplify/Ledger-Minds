@@ -43,6 +43,7 @@ FinanceAI is an AI-powered accounting operations platform that automates day-to-
 - **Budgets (/budgets)**: Budget planning and variance tracking
 - **Reconciliation (/reconciliation)**: Bank statement matching
 - **Period Close (/close)**: Close cycle checklists with evidence
+- **Compliance Tracker (/compliance)**: Regulatory filings, deadlines, and evidence tracking
 - **Chart of Accounts (/coa)**: Ledger account structure
 - **Customers (/customers)**: Customer master data
 - **Vendors (/vendors)**: Vendor master data
@@ -61,6 +62,7 @@ FinanceAI is an AI-powered accounting operations platform that automates day-to-
 - Budgets
 - Bank Statements, Bank Transactions
 - Close Cycles, Close Tasks, Close Evidence
+- Compliance Categories, Compliance Items, Compliance Evidence, Compliance Reminders
 - Approval Requests, Approval Rules
 - Fiscal Periods (with period lock enforcement)
 - Invoice Templates
@@ -199,6 +201,38 @@ UI Components:
 - EvidenceUploadDialog: Add evidence descriptions and mark tasks complete
 - Readiness summary card: Shows blockers, overdue tasks, and completion percentage
 - Task checklist: Visual checklist with status badges and evidence counts
+
+## Compliance Tracker Module
+Compliance item statuses: pending → in_progress → completed/overdue
+
+Key features:
+- **Filing Types**: tax_filing, regulatory_report, license_renewal, audit, insurance, contract, other
+- **Frequencies**: one_time, monthly, quarterly, annual
+- **Priority Levels**: low, medium, high, critical
+- **Reminder System**: Configurable reminder days (default 7) before due date
+- **Escalation Alerts**: Configurable escalation days (default 3) for urgent attention
+- **Evidence Attachment**: Link documents from document inbox as supporting evidence
+- **Calendar View**: Monthly calendar view with due date visualization
+- **Stats Dashboard**: Total, completed, overdue, due soon, in progress counts
+
+API Endpoints:
+- GET /api/compliance/categories - List compliance categories
+- POST /api/compliance/categories - Create compliance category
+- GET /api/compliance/items - List all compliance items
+- GET /api/compliance/items/:id - Get specific compliance item
+- POST /api/compliance/items - Create compliance item
+- PATCH /api/compliance/items/:id - Update item (status, details)
+- GET /api/compliance/items/:id/evidence - Get evidence for item
+- POST /api/compliance/items/:id/evidence - Add evidence (description and/or documentId)
+- GET /api/compliance/stats - Get compliance statistics dashboard
+- GET /api/compliance/calendar - Get items with category info for calendar view
+
+UI Components:
+- ComplianceItemDialog: Form for creating/editing compliance items
+- ComplianceEvidenceDialog: Add evidence descriptions and link documents
+- Calendar view: Monthly grid with deadline visualization
+- Stats cards: Overdue, Due Soon, Completed, Total Items
+- Tabs: All, Overdue, Due Soon, In Progress, Completed, Calendar
 
 ## Design System
 Following Modern Fintech Design principles (Ramp, Brex, Mercury inspired):
