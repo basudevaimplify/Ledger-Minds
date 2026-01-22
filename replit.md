@@ -163,6 +163,43 @@ UI Components:
 - Reconciliation page tabs: All, Needs Review, Matched, Exceptions
 - Stats dashboard: Match rate, matched/unmatched/exception counts
 
+## Period Close Module
+Close cycle statuses: open → in_progress → closed
+
+Key features:
+- **Close Cycle Creation**: Create monthly, quarterly, or annual close cycles with customizable task templates
+- **Task Templates**: Pre-configured close checklist with 8 standard tasks (bank reconciliation, AR aging, AP cutoff, etc.)
+- **Evidence Attachment**: Add text descriptions to tasks as evidence; documentId links to documents table
+- **Close Readiness Summary**: Real-time display of blockers, overdue tasks, and completion progress
+- **Task Status Tracking**: pending → in_progress → completed (or blocked)
+- **Period Lock**: Server-side enforcement - all tasks must be completed before closing
+
+Task Template Defaults:
+1. Bank Reconciliation
+2. AR Aging Review
+3. AP Cutoff Review
+4. Revenue Recognition
+5. Expense Accruals
+6. Intercompany Reconciliation (optional)
+7. Trial Balance Review
+8. Management Review Package
+
+API Endpoints:
+- GET /api/close-cycles - List all close cycles
+- POST /api/close-cycles - Create close cycle with tasks
+- PATCH /api/close-cycles/:id - Update cycle (status change to closed requires all tasks completed)
+- GET /api/close-cycles/:id/readiness - Get readiness summary with blockers
+- GET /api/close-tasks - List close tasks (optionally filter by cycleId)
+- PATCH /api/close-tasks/:id - Update task status
+- GET /api/close-tasks/:id/evidence - Get evidence for a task
+- POST /api/close-tasks/:id/evidence - Add evidence to a task
+
+UI Components:
+- CloseCycleDialog: Form for creating new close cycles with task template selection
+- EvidenceUploadDialog: Add evidence descriptions and mark tasks complete
+- Readiness summary card: Shows blockers, overdue tasks, and completion percentage
+- Task checklist: Visual checklist with status badges and evidence counts
+
 ## Design System
 Following Modern Fintech Design principles (Ramp, Brex, Mercury inspired):
 - **Fonts**: Inter (UI), JetBrains Mono (numbers/codes)
