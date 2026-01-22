@@ -85,6 +85,24 @@ Period lock enforcement:
 - Hard-closed periods block all new postings
 - Soft-closed periods optionally allow posting based on configuration
 
+## AR/Invoicing Workflow System
+Invoice statuses: draft → pending_approval → approved → sent → paid/partially_paid/overdue
+
+Key features:
+- **Invoice Creation**: Create invoices with customer, dates, subtotal, tax, terms, notes
+- **Line Items**: Add/edit/delete line items with auto-calculated amounts (quantity × unit price)
+- **Approval Workflow**: Submit for approval, approve, reject actions with status tracking
+- **PDF Generation**: Generate HTML/PDF invoices via /api/invoices/:id/pdf
+- **Send Invoice**: Mark invoice as sent with recipient email tracking
+- **Payment Recording**: Record full or partial payments against invoices
+- **AR Aging Report**: Customer-wise breakdown by aging buckets (current, 1-30, 31-60, 61-90, 90+ days)
+- **AI Follow-ups**: Generate AI-powered follow-up emails for overdue invoices
+
+UI Components:
+- InvoiceDialog: Tabbed interface with Details and Line Items tabs
+- LineItemsEditor: CRUD interface for invoice line items with auto-save
+- AR page tabs: Draft Invoices, Sent, Paid, AR Aging
+
 ## Design System
 Following Modern Fintech Design principles (Ramp, Brex, Mercury inspired):
 - **Fonts**: Inter (UI), JetBrains Mono (numbers/codes)

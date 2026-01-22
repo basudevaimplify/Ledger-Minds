@@ -193,7 +193,7 @@ export const invoices = pgTable("invoices", {
   taxAmount: decimal("tax_amount", { precision: 15, scale: 2 }).default("0"),
   totalAmount: decimal("total_amount", { precision: 15, scale: 2 }).notNull(),
   paidAmount: decimal("paid_amount", { precision: 15, scale: 2 }).default("0"),
-  status: text("status").default("draft").notNull(), // draft, sent, paid, partially_paid, overdue
+  status: text("status").default("draft").notNull(), // draft, pending_approval, approved, sent, paid, partially_paid, overdue
   terms: text("terms"),
   notes: text("notes"),
   createdBy: varchar("created_by"),
@@ -525,6 +525,27 @@ export const financeChatMessages = pgTable("finance_chat_messages", {
 });
 
 // ============================================
+// Invoice Follow-ups (AR tracking)
+// ============================================
+export const invoiceFollowUps = pgTable("invoice_follow_ups", {
+  id: serial("id").primaryKey(),
+  invoiceId: integer("invoice_id").notNull().references(() => invoices.id),
+  followUpType: text("follow_up_type").notNull(), // reminder, overdue_notice, final_notice, collection
+  draftContent: text("draft_content"), // AI-generated draft message
+  sentContent: text("sent_content"), // Actual sent message (may be edited)
+  status: text("status").default("draft").notNull(), // draft, sent, cancelled
+  scheduledFor: timestamp("scheduled_for"), // When to send
+  sentAt: timestamp("sent_at"),
+  sentBy: varchar("sent_by"),
+  sentVia: text("sent_via"), // email, sms, mail
+  recipientEmail: text("recipient_email"),
+  recipientName: text("recipient_name"),
+  notes: text("notes"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
 // Insert Schemas & Types
 // ============================================
 export const insertRoleSchema = createInsertSchema(roles).omit({ id: true, createdAt: true });
@@ -555,6 +576,7 @@ export const insertFiscalPeriodSchema = createInsertSchema(fiscalPeriods).omit({
 export const insertInvoiceTemplateSchema = createInsertSchema(invoiceTemplates).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertAuditLogSchema = createInsertSchema(auditLogs).omit({ id: true, createdAt: true });
 export const insertFinanceChatMessageSchema = createInsertSchema(financeChatMessages).omit({ id: true, createdAt: true });
+export const insertInvoiceFollowUpSchema = createInsertSchema(invoiceFollowUps).omit({ id: true, createdAt: true });
 
 // Types
 export type Role = typeof roles.$inferSelect;
@@ -613,3 +635,5 @@ export type AuditLog = typeof auditLogs.$inferSelect;
 export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
 export type FinanceChatMessage = typeof financeChatMessages.$inferSelect;
 export type InsertFinanceChatMessage = z.infer<typeof insertFinanceChatMessageSchema>;
+export type InvoiceFollowUp = typeof invoiceFollowUps.$inferSelect;
+export type InsertInvoiceFollowUp = z.infer<typeof insertInvoiceFollowUpSchema>;

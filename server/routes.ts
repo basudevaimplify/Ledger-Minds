@@ -598,6 +598,470 @@ export async function registerRoutes(
     res.json(invoice);
   });
 
+  // Invoice Line Items
+  app.get("/api/invoices/:id/line-items", isAuthenticated, async (req: Request, res: Response) => {
+    const items = await storage.getLineItemsForInvoice(parseInt(req.params.id));
+    res.json(items);
+  });
+
+  app.post("/api/invoices/:id/line-items", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const invoiceId = parseInt(req.params.id);
+      const item = await storage.createLineItem({
+        ...req.body,
+        invoiceId,
+      });
+      
+      // Recalculate invoice totals
+      const items = await storage.getLineItemsForInvoice(invoiceId);
+      const subtotal = items.reduce((sum, i) => sum + parseFloat(i.amount), 0);
+      const invoice = await storage.getInvoiceById(invoiceId);
+      const taxAmount = parseFloat(invoice?.taxAmount || "0");
+      await storage.updateInvoice(invoiceId, {
+        subtotal: subtotal.toFixed(2),
+        totalAmount: (subtotal + taxAmount).toFixed(2),
+      });
+      
+      res.json(item);
+    } catch (error) {
+      res.status(400).json({ message: "Failed to create line item" });
+    }
+  });
+
+  app.patch("/api/invoices/:invoiceId/line-items/:id", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const invoiceId = parseInt(req.params.invoiceId);
+      const itemId = parseInt(req.params.id);
+      const item = await storage.updateLineItem(itemId, req.body);
+      
+      // Recalculate invoice totals
+      const items = await storage.getLineItemsForInvoice(invoiceId);
+      const subtotal = items.reduce((sum, i) => sum + parseFloat(i.amount), 0);
+      const invoice = await storage.getInvoiceById(invoiceId);
+      const taxAmount = parseFloat(invoice?.taxAmount || "0");
+      await storage.updateInvoice(invoiceId, {
+        subtotal: subtotal.toFixed(2),
+        totalAmount: (subtotal + taxAmount).toFixed(2),
+      });
+      
+      res.json(item);
+    } catch (error) {
+      res.status(400).json({ message: "Failed to update line item" });
+    }
+  });
+
+  app.delete("/api/invoices/:invoiceId/line-items/:id", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const invoiceId = parseInt(req.params.invoiceId);
+      await storage.deleteLineItem(parseInt(req.params.id));
+      
+      // Recalculate invoice totals
+      const items = await storage.getLineItemsForInvoice(invoiceId);
+      const subtotal = items.reduce((sum, i) => sum + parseFloat(i.amount), 0);
+      const invoice = await storage.getInvoiceById(invoiceId);
+      const taxAmount = parseFloat(invoice?.taxAmount || "0");
+      await storage.updateInvoice(invoiceId, {
+        subtotal: subtotal.toFixed(2),
+        totalAmount: (subtotal + taxAmount).toFixed(2),
+      });
+      
+      res.json({ success: true });
+    } catch (error) {
+      res.status(400).json({ message: "Failed to delete line item" });
+    }
+  });
+
+  // Invoice Workflow - Submit for Approval
+  app.post("/api/invoices/:id/submit", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const invoice = await storage.getInvoiceById(id);
+      if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+      if (invoice.status !== "draft") return res.status(400).json({ message: "Only draft invoices can be submitted" });
+      
+      const updated = await storage.updateInvoice(id, { status: "pending_approval" });
+      
+      // Create approval request
+      await storage.createApprovalRequest({
+        entityType: "invoice",
+        entityId: id,
+        requestedBy: req.session.userId || "system",
+        amount: invoice.totalAmount,
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "submit_invoice_for_approval",
+        entityType: "invoice",
+        entityId: id,
+      });
+      
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to submit invoice" });
+    }
+  });
+
+  // Invoice Workflow - Approve
+  app.post("/api/invoices/:id/approve", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const invoice = await storage.getInvoiceById(id);
+      if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+      if (invoice.status !== "draft" && invoice.status !== "pending_approval") {
+        return res.status(400).json({ message: "Invoice cannot be approved in current status" });
+      }
+      
+      const updated = await storage.updateInvoice(id, { 
+        status: "approved",
+        approvedBy: req.session.userId,
+        approvedAt: new Date(),
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "approve_invoice",
+        entityType: "invoice",
+        entityId: id,
+      });
+      
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to approve invoice" });
+    }
+  });
+
+  // Invoice Workflow - Reject
+  app.post("/api/invoices/:id/reject", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const invoice = await storage.getInvoiceById(id);
+      if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+      
+      const updated = await storage.updateInvoice(id, { status: "draft" });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "reject_invoice",
+        entityType: "invoice",
+        entityId: id,
+        newValues: { reason: req.body.reason },
+      });
+      
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to reject invoice" });
+    }
+  });
+
+  // Invoice Workflow - Send
+  app.post("/api/invoices/:id/send", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const invoice = await storage.getInvoiceById(id);
+      if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+      if (invoice.status !== "approved" && invoice.status !== "draft") {
+        return res.status(400).json({ message: "Invoice must be approved before sending" });
+      }
+      
+      const updated = await storage.updateInvoice(id, { 
+        status: "sent",
+        sentAt: new Date(),
+      });
+      
+      // Create document evidence for send action
+      await storage.createDocument({
+        fileName: `invoice_${invoice.invoiceNumber}_sent_evidence.json`,
+        fileType: "application/json",
+        documentType: "invoice_evidence",
+        status: "processed",
+        extractedData: {
+          invoiceNumber: invoice.invoiceNumber,
+          reference: `Sent at ${new Date().toISOString()} by ${req.session.userId} to ${req.body.recipientEmail}`,
+          notes: "Invoice send evidence",
+        },
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "send_invoice",
+        entityType: "invoice",
+        entityId: id,
+        newValues: { recipientEmail: req.body.recipientEmail },
+      });
+      
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to send invoice" });
+    }
+  });
+
+  // Invoice Workflow - Record Payment
+  app.post("/api/invoices/:id/record-payment", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const invoice = await storage.getInvoiceById(id);
+      if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+      if (invoice.status !== "sent" && invoice.status !== "partially_paid" && invoice.status !== "overdue") {
+        return res.status(400).json({ message: "Invoice must be sent before recording payment" });
+      }
+      
+      const paymentAmount = parseFloat(req.body.amount);
+      const currentPaid = parseFloat(invoice.paidAmount || "0");
+      const totalAmount = parseFloat(invoice.totalAmount);
+      const newPaidAmount = currentPaid + paymentAmount;
+      
+      if (newPaidAmount > totalAmount) {
+        return res.status(400).json({ message: "Payment exceeds invoice amount" });
+      }
+      
+      // Create payment record
+      const payment = await storage.createPayment({
+        paymentNumber: `PAY-${Date.now().toString().slice(-8)}`,
+        paymentType: "incoming",
+        amount: paymentAmount.toFixed(2),
+        paymentDate: new Date(req.body.paymentDate || new Date()),
+        paymentMethod: req.body.paymentMethod || "bank_transfer",
+        status: "completed",
+        createdBy: req.session.userId,
+      });
+      
+      // Create payment allocation
+      await storage.createPaymentAllocation({
+        paymentId: payment.id,
+        invoiceId: id,
+        amount: paymentAmount.toFixed(2),
+      });
+      
+      // Update invoice
+      const newStatus = newPaidAmount >= totalAmount ? "paid" : "partially_paid";
+      const updated = await storage.updateInvoice(id, {
+        paidAmount: newPaidAmount.toFixed(2),
+        status: newStatus,
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "record_invoice_payment",
+        entityType: "invoice",
+        entityId: id,
+        newValues: { paymentId: payment.id, amount: paymentAmount },
+      });
+      
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to record payment" });
+    }
+  });
+
+  // AR Aging Report
+  app.get("/api/ar-aging", isAuthenticated, async (req: Request, res: Response) => {
+    const aging = await storage.getARAging();
+    res.json(aging);
+  });
+
+  // Invoice Follow-ups
+  app.get("/api/invoices/:id/follow-ups", isAuthenticated, async (req: Request, res: Response) => {
+    const followUps = await storage.getFollowUpsForInvoice(parseInt(req.params.id));
+    res.json(followUps);
+  });
+
+  app.post("/api/invoices/:id/follow-ups", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const invoiceId = parseInt(req.params.id);
+      const followUp = await storage.createFollowUp({
+        invoiceId,
+        followUpType: req.body.followUpType || "reminder",
+        draftContent: req.body.draftContent,
+        status: "draft",
+        scheduledFor: req.body.scheduledFor ? new Date(req.body.scheduledFor) : undefined,
+        recipientEmail: req.body.recipientEmail,
+        recipientName: req.body.recipientName,
+        createdBy: req.session.userId,
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_follow_up",
+        entityType: "invoice",
+        entityId: invoiceId,
+        newValues: { followUpId: followUp.id },
+      });
+      
+      res.json(followUp);
+    } catch (error) {
+      res.status(400).json({ message: "Failed to create follow-up" });
+    }
+  });
+
+  app.post("/api/invoices/:invoiceId/follow-ups/:id/send", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const followUpId = parseInt(req.params.id);
+      const followUp = await storage.updateFollowUp(followUpId, {
+        status: "sent",
+        sentAt: new Date(),
+        sentBy: req.session.userId,
+        sentContent: req.body.sentContent,
+        sentVia: req.body.sentVia || "email",
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "send_follow_up",
+        entityType: "invoice",
+        entityId: parseInt(req.params.invoiceId),
+        newValues: { followUpId },
+      });
+      
+      res.json(followUp);
+    } catch (error) {
+      res.status(400).json({ message: "Failed to send follow-up" });
+    }
+  });
+
+  // Generate Follow-up Draft with AI
+  app.post("/api/invoices/:id/generate-follow-up", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const invoiceId = parseInt(req.params.id);
+      const invoice = await storage.getInvoiceById(invoiceId);
+      if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+      
+      const customer = await storage.getCustomerById(invoice.customerId);
+      const followUpType = req.body.followUpType || "reminder";
+      const outstanding = parseFloat(invoice.totalAmount) - parseFloat(invoice.paidAmount || "0");
+      const daysOverdue = Math.floor((new Date().getTime() - new Date(invoice.dueDate).getTime()) / (1000 * 60 * 60 * 24));
+      
+      // Generate AI draft content
+      const prompt = `Generate a professional ${followUpType} email for an unpaid invoice:
+- Customer: ${customer?.name || "Valued Customer"}
+- Invoice #: ${invoice.invoiceNumber}
+- Outstanding Amount: $${outstanding.toFixed(2)}
+- Due Date: ${new Date(invoice.dueDate).toLocaleDateString()}
+- Days Overdue: ${Math.max(0, daysOverdue)}
+Keep it brief, professional, and courteous.`;
+
+      const OpenAI = (await import("openai")).default;
+      const openai = new OpenAI();
+      const completion = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 500,
+      });
+      
+      const draftContent = completion.choices[0]?.message?.content || "";
+      
+      // Create the follow-up draft
+      const followUp = await storage.createFollowUp({
+        invoiceId,
+        followUpType,
+        draftContent,
+        status: "draft",
+        recipientEmail: customer?.email || "",
+        recipientName: customer?.name || "",
+        createdBy: req.session.userId,
+      });
+      
+      res.json(followUp);
+    } catch (error) {
+      console.error("Follow-up generation error:", error);
+      res.status(500).json({ message: "Failed to generate follow-up" });
+    }
+  });
+
+  // Invoice PDF Generation
+  app.get("/api/invoices/:id/pdf", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const invoice = await storage.getInvoiceById(id);
+      if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+      
+      const customer = await storage.getCustomerById(invoice.customerId);
+      const lineItemsList = await storage.getLineItemsForInvoice(id);
+      
+      // Generate simple HTML invoice that can be converted to PDF client-side
+      const html = `
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 40px; }
+    .header { display: flex; justify-content: space-between; margin-bottom: 40px; }
+    .invoice-title { font-size: 28px; font-weight: bold; color: #333; }
+    .invoice-number { color: #666; }
+    .customer-info { margin-bottom: 30px; }
+    .customer-name { font-weight: bold; font-size: 16px; }
+    table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+    th { background: #f5f5f5; padding: 12px; text-align: left; border-bottom: 2px solid #ddd; }
+    td { padding: 12px; border-bottom: 1px solid #eee; }
+    .amount { text-align: right; font-family: monospace; }
+    .totals { margin-top: 30px; text-align: right; }
+    .total-row { padding: 8px 0; }
+    .grand-total { font-size: 20px; font-weight: bold; border-top: 2px solid #333; padding-top: 12px; }
+    .terms { margin-top: 40px; padding-top: 20px; border-top: 1px solid #eee; color: #666; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="invoice-title">INVOICE</div>
+    <div>
+      <div class="invoice-number">#${invoice.invoiceNumber}</div>
+      <div>Date: ${new Date(invoice.invoiceDate).toLocaleDateString()}</div>
+      <div>Due: ${new Date(invoice.dueDate).toLocaleDateString()}</div>
+    </div>
+  </div>
+  
+  <div class="customer-info">
+    <div class="customer-name">${customer?.name || "Customer"}</div>
+    <div>${customer?.address || ""}</div>
+    <div>${customer?.email || ""}</div>
+  </div>
+  
+  <table>
+    <thead>
+      <tr>
+        <th>Description</th>
+        <th class="amount">Qty</th>
+        <th class="amount">Unit Price</th>
+        <th class="amount">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${lineItemsList.length > 0 ? lineItemsList.map(item => `
+        <tr>
+          <td>${item.description}</td>
+          <td class="amount">${item.quantity}</td>
+          <td class="amount">$${parseFloat(item.unitPrice).toFixed(2)}</td>
+          <td class="amount">$${parseFloat(item.amount).toFixed(2)}</td>
+        </tr>
+      `).join("") : `
+        <tr>
+          <td>Services rendered</td>
+          <td class="amount">1</td>
+          <td class="amount">$${parseFloat(invoice.subtotal).toFixed(2)}</td>
+          <td class="amount">$${parseFloat(invoice.subtotal).toFixed(2)}</td>
+        </tr>
+      `}
+    </tbody>
+  </table>
+  
+  <div class="totals">
+    <div class="total-row">Subtotal: $${parseFloat(invoice.subtotal).toFixed(2)}</div>
+    <div class="total-row">Tax: $${parseFloat(invoice.taxAmount || "0").toFixed(2)}</div>
+    <div class="total-row grand-total">Total: $${parseFloat(invoice.totalAmount).toFixed(2)}</div>
+  </div>
+  
+  ${invoice.terms ? `<div class="terms"><strong>Terms:</strong> ${invoice.terms}</div>` : ""}
+  ${invoice.notes ? `<div class="terms"><strong>Notes:</strong> ${invoice.notes}</div>` : ""}
+</body>
+</html>`;
+      
+      res.setHeader("Content-Type", "text/html");
+      res.send(html);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to generate invoice PDF" });
+    }
+  });
+
   // Payments
   app.get("/api/payments", isAuthenticated, async (req: Request, res: Response) => {
     const payments = await storage.getPayments();

@@ -27,6 +27,7 @@ import {
   financeChatMessages,
   roles,
   userRoles,
+  invoiceFollowUps,
   type User,
   type UpsertUser,
   type ChartOfAccount,
@@ -39,6 +40,8 @@ import {
   type InsertVendorBill,
   type Invoice,
   type InsertInvoice,
+  type LineItem,
+  type InsertLineItem,
   type Payment,
   type InsertPayment,
   type JournalHeader,
@@ -71,6 +74,8 @@ import {
   type InsertAuditLog,
   type FinanceChatMessage,
   type InsertFinanceChatMessage,
+  type InvoiceFollowUp,
+  type InsertInvoiceFollowUp,
   type Document,
   type InsertDocument,
   type PaymentAllocation,
@@ -205,6 +210,29 @@ export interface IStorage {
   getInvoiceTemplateById(id: number): Promise<InvoiceTemplate | undefined>;
   createInvoiceTemplate(template: InsertInvoiceTemplate): Promise<InvoiceTemplate>;
   updateInvoiceTemplate(id: number, template: Partial<InsertInvoiceTemplate>): Promise<InvoiceTemplate>;
+  
+  // Line Items
+  getLineItemsForInvoice(invoiceId: number): Promise<LineItem[]>;
+  createLineItem(item: InsertLineItem): Promise<LineItem>;
+  updateLineItem(id: number, item: Partial<InsertLineItem>): Promise<LineItem>;
+  deleteLineItem(id: number): Promise<void>;
+  deleteLineItemsForInvoice(invoiceId: number): Promise<void>;
+  
+  // Invoice Follow-ups
+  getFollowUpsForInvoice(invoiceId: number): Promise<InvoiceFollowUp[]>;
+  createFollowUp(followUp: InsertInvoiceFollowUp): Promise<InvoiceFollowUp>;
+  updateFollowUp(id: number, followUp: Partial<InsertInvoiceFollowUp>): Promise<InvoiceFollowUp>;
+  
+  // AR Aging Report
+  getARAging(): Promise<Array<{
+    customer: Customer;
+    current: string;
+    days1to30: string;
+    days31to60: string;
+    days61to90: string;
+    over90: string;
+    total: string;
+  }>>;
   
   // Payment Allocations
   getPaymentAllocations(paymentId: number): Promise<PaymentAllocation[]>;
@@ -779,6 +807,118 @@ export class DatabaseStorage implements IStorage {
       if (total > 0) {
         result.push({
           vendor,
+          current: current.toFixed(2),
+          days1to30: days1to30.toFixed(2),
+          days31to60: days31to60.toFixed(2),
+          days61to90: days61to90.toFixed(2),
+          over90: over90.toFixed(2),
+          total: total.toFixed(2),
+        });
+      }
+    }
+
+    return result;
+  }
+
+  // Line Items
+  async getLineItemsForInvoice(invoiceId: number): Promise<LineItem[]> {
+    return db.select().from(lineItems).where(eq(lineItems.invoiceId, invoiceId)).orderBy(lineItems.id);
+  }
+
+  async createLineItem(item: InsertLineItem): Promise<LineItem> {
+    const [created] = await db.insert(lineItems).values(item).returning();
+    return created;
+  }
+
+  async updateLineItem(id: number, item: Partial<InsertLineItem>): Promise<LineItem> {
+    const [updated] = await db.update(lineItems).set(item).where(eq(lineItems.id, id)).returning();
+    return updated;
+  }
+
+  async deleteLineItem(id: number): Promise<void> {
+    await db.delete(lineItems).where(eq(lineItems.id, id));
+  }
+
+  async deleteLineItemsForInvoice(invoiceId: number): Promise<void> {
+    await db.delete(lineItems).where(eq(lineItems.invoiceId, invoiceId));
+  }
+
+  // Invoice Follow-ups
+  async getFollowUpsForInvoice(invoiceId: number): Promise<InvoiceFollowUp[]> {
+    return db.select().from(invoiceFollowUps).where(eq(invoiceFollowUps.invoiceId, invoiceId)).orderBy(desc(invoiceFollowUps.createdAt));
+  }
+
+  async createFollowUp(followUp: InsertInvoiceFollowUp): Promise<InvoiceFollowUp> {
+    const [created] = await db.insert(invoiceFollowUps).values(followUp).returning();
+    return created;
+  }
+
+  async updateFollowUp(id: number, followUp: Partial<InsertInvoiceFollowUp>): Promise<InvoiceFollowUp> {
+    const [updated] = await db.update(invoiceFollowUps).set(followUp).where(eq(invoiceFollowUps.id, id)).returning();
+    return updated;
+  }
+
+  // AR Aging Report
+  async getARAging(): Promise<Array<{
+    customer: Customer;
+    current: string;
+    days1to30: string;
+    days31to60: string;
+    days61to90: string;
+    over90: string;
+    total: string;
+  }>> {
+    const allCustomers = await this.getCustomers();
+    const allInvoices = await this.getInvoices();
+    const today = new Date();
+    
+    const result: Array<{
+      customer: Customer;
+      current: string;
+      days1to30: string;
+      days31to60: string;
+      days61to90: string;
+      over90: string;
+      total: string;
+    }> = [];
+
+    for (const customer of allCustomers) {
+      const customerInvoices = allInvoices.filter(i => 
+        i.customerId === customer.id && 
+        i.status !== "paid" &&
+        i.status !== "draft"
+      );
+
+      let current = 0;
+      let days1to30 = 0;
+      let days31to60 = 0;
+      let days61to90 = 0;
+      let over90 = 0;
+
+      for (const invoice of customerInvoices) {
+        const outstanding = parseFloat(invoice.totalAmount) - parseFloat(invoice.paidAmount || "0");
+        if (outstanding <= 0) continue;
+
+        const dueDate = new Date(invoice.dueDate);
+        const daysPastDue = Math.floor((today.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24));
+
+        if (daysPastDue <= 0) {
+          current += outstanding;
+        } else if (daysPastDue <= 30) {
+          days1to30 += outstanding;
+        } else if (daysPastDue <= 60) {
+          days31to60 += outstanding;
+        } else if (daysPastDue <= 90) {
+          days61to90 += outstanding;
+        } else {
+          over90 += outstanding;
+        }
+      }
+
+      const total = current + days1to30 + days31to60 + days61to90 + over90;
+      if (total > 0) {
+        result.push({
+          customer,
           current: current.toFixed(2),
           days1to30: days1to30.toFixed(2),
           days31to60: days31to60.toFixed(2),
