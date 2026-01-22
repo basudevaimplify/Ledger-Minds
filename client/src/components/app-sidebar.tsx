@@ -22,6 +22,7 @@ import {
   FileSignature,
   Workflow,
   Scale,
+  FileBarChart,
 } from "lucide-react";
 import {
   Sidebar,
@@ -70,6 +71,7 @@ const financeItems: NavItem[] = [
   { title: "Payments", url: "/payments", permissions: ["create_payments", "view_payment_status"] },
   { title: "Journal Entries", url: "/journals", permissions: ["create_journals"] },
   { title: "Trial Balance", url: "/trial-balance", permissions: ["view_reports", "create_journals"] },
+  { title: "Financial Statements", url: "/statements", permissions: ["view_reports"] },
 ];
 
 const managementItems: NavItem[] = [
@@ -105,9 +107,11 @@ const iconMap: Record<string, any> = {
   "Payments": CreditCard,
   "Journal Entries": BookOpen,
   "Trial Balance": Scale,
+  "Financial Statements": FileBarChart,
   "Budgets": PiggyBank,
   "Reconciliation": RefreshCcw,
   "Period Close": Calendar,
+  "Compliance": Shield,
   "Chart of Accounts": ClipboardList,
   "Cost Centers": Building2,
   "Tax Codes": Percent,

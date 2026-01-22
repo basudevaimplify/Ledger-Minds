@@ -599,6 +599,101 @@ export const invoiceFollowUps = pgTable("invoice_follow_ups", {
 });
 
 // ============================================
+// Financial Statements
+// ============================================
+export const financialStatements = pgTable("financial_statements", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  type: text("type").notNull(), // trial_balance, profit_loss, balance_sheet, cash_flow
+  periodId: integer("period_id").references(() => fiscalPeriods.id),
+  periodStart: timestamp("period_start"),
+  periodEnd: timestamp("period_end"),
+  description: text("description"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const statementVersions = pgTable("statement_versions", {
+  id: serial("id").primaryKey(),
+  statementId: integer("statement_id").notNull().references(() => financialStatements.id),
+  versionNumber: integer("version_number").notNull().default(1),
+  status: text("status").notNull().default("draft"), // draft, pending_review, approved, published
+  data: jsonb("data").$type<StatementData>(), // Snapshot of computed statement data
+  notes: text("notes"),
+  createdBy: varchar("created_by"),
+  approvedBy: varchar("approved_by"),
+  approvedAt: timestamp("approved_at"),
+  publishedBy: varchar("published_by"),
+  publishedAt: timestamp("published_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const statementLines = pgTable("statement_lines", {
+  id: serial("id").primaryKey(),
+  versionId: integer("version_id").notNull().references(() => statementVersions.id),
+  lineNumber: integer("line_number").notNull(),
+  label: text("label").notNull(),
+  lineType: text("line_type").notNull(), // header, account, subtotal, total, spacer
+  accountId: integer("account_id").references(() => chartOfAccounts.id),
+  accountCode: varchar("account_code", { length: 20 }),
+  accountName: text("account_name"),
+  amount: decimal("amount", { precision: 15, scale: 2 }).default("0"),
+  isNegated: boolean("is_negated").default(false), // For expense display in P&L
+  indentLevel: integer("indent_level").default(0),
+  isBold: boolean("is_bold").default(false),
+  isHidden: boolean("is_hidden").default(false), // For investor pack sanitization
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const statementPacks = pgTable("statement_packs", {
+  id: serial("id").primaryKey(),
+  versionId: integer("version_id").notNull().references(() => statementVersions.id),
+  packType: text("pack_type").notNull(), // leadership, investor, board, audit
+  name: text("name").notNull(),
+  description: text("description"),
+  includeDetails: boolean("include_details").default(true), // Show account-level details
+  hiddenLineIds: jsonb("hidden_line_ids").$type<number[]>().default([]), // Lines to hide in this pack
+  redactedLabels: jsonb("redacted_labels").$type<Record<number, string>>().default({}), // Line ID -> replacement label
+  allowedRoles: jsonb("allowed_roles").$type<string[]>().default([]), // Role names that can view this pack
+  publishedAt: timestamp("published_at"),
+  publishedBy: varchar("published_by"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Type definitions for statement data structure
+export interface StatementLineData {
+  lineNumber: number;
+  label: string;
+  lineType: "header" | "account" | "subtotal" | "total" | "spacer";
+  accountId?: number;
+  accountCode?: string;
+  accountName?: string;
+  amount: string;
+  isNegated?: boolean;
+  indentLevel?: number;
+  isBold?: boolean;
+}
+
+export interface StatementData {
+  generatedAt: string;
+  periodStart?: string;
+  periodEnd?: string;
+  lines: StatementLineData[];
+  totals: {
+    totalAssets?: string;
+    totalLiabilities?: string;
+    totalEquity?: string;
+    totalRevenue?: string;
+    totalExpenses?: string;
+    netIncome?: string;
+    totalDebit?: string;
+    totalCredit?: string;
+  };
+}
+
+// ============================================
 // Insert Schemas & Types
 // ============================================
 export const insertRoleSchema = createInsertSchema(roles).omit({ id: true, createdAt: true });
@@ -634,6 +729,10 @@ export const insertInvoiceTemplateSchema = createInsertSchema(invoiceTemplates).
 export const insertAuditLogSchema = createInsertSchema(auditLogs).omit({ id: true, createdAt: true });
 export const insertFinanceChatMessageSchema = createInsertSchema(financeChatMessages).omit({ id: true, createdAt: true });
 export const insertInvoiceFollowUpSchema = createInsertSchema(invoiceFollowUps).omit({ id: true, createdAt: true });
+export const insertFinancialStatementSchema = createInsertSchema(financialStatements).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertStatementVersionSchema = createInsertSchema(statementVersions).omit({ id: true, createdAt: true });
+export const insertStatementLineSchema = createInsertSchema(statementLines).omit({ id: true, createdAt: true });
+export const insertStatementPackSchema = createInsertSchema(statementPacks).omit({ id: true, createdAt: true });
 
 // Types
 export type Role = typeof roles.$inferSelect;
@@ -702,3 +801,11 @@ export type FinanceChatMessage = typeof financeChatMessages.$inferSelect;
 export type InsertFinanceChatMessage = z.infer<typeof insertFinanceChatMessageSchema>;
 export type InvoiceFollowUp = typeof invoiceFollowUps.$inferSelect;
 export type InsertInvoiceFollowUp = z.infer<typeof insertInvoiceFollowUpSchema>;
+export type FinancialStatement = typeof financialStatements.$inferSelect;
+export type InsertFinancialStatement = z.infer<typeof insertFinancialStatementSchema>;
+export type StatementVersion = typeof statementVersions.$inferSelect;
+export type InsertStatementVersion = z.infer<typeof insertStatementVersionSchema>;
+export type StatementLine = typeof statementLines.$inferSelect;
+export type InsertStatementLine = z.infer<typeof insertStatementLineSchema>;
+export type StatementPack = typeof statementPacks.$inferSelect;
+export type InsertStatementPack = z.infer<typeof insertStatementPackSchema>;

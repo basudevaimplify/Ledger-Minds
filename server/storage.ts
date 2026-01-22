@@ -32,6 +32,10 @@ import {
   roles,
   userRoles,
   invoiceFollowUps,
+  financialStatements,
+  statementVersions,
+  statementLines,
+  statementPacks,
   type User,
   type UpsertUser,
   type ChartOfAccount,
@@ -96,6 +100,15 @@ import {
   type InsertDocument,
   type PaymentAllocation,
   type InsertPaymentAllocation,
+  type FinancialStatement,
+  type InsertFinancialStatement,
+  type StatementVersion,
+  type InsertStatementVersion,
+  type StatementLine,
+  type InsertStatementLine,
+  type StatementPack,
+  type InsertStatementPack,
+  type StatementData,
   approvalRules,
   fiscalPeriods,
   invoiceTemplates,
@@ -300,6 +313,37 @@ export interface IStorage {
     over90: string;
     total: string;
   }>>;
+  
+  // Financial Statements
+  getFinancialStatements(): Promise<FinancialStatement[]>;
+  getFinancialStatementById(id: number): Promise<FinancialStatement | undefined>;
+  createFinancialStatement(statement: InsertFinancialStatement): Promise<FinancialStatement>;
+  updateFinancialStatement(id: number, statement: Partial<InsertFinancialStatement>): Promise<FinancialStatement>;
+  deleteFinancialStatement(id: number): Promise<void>;
+  
+  // Statement Versions
+  getStatementVersions(statementId: number): Promise<StatementVersion[]>;
+  getStatementVersionById(id: number): Promise<StatementVersion | undefined>;
+  createStatementVersion(version: InsertStatementVersion): Promise<StatementVersion>;
+  updateStatementVersion(id: number, version: Partial<InsertStatementVersion>): Promise<StatementVersion>;
+  getLatestVersion(statementId: number): Promise<StatementVersion | undefined>;
+  
+  // Statement Lines
+  getStatementLines(versionId: number): Promise<StatementLine[]>;
+  createStatementLines(lines: InsertStatementLine[]): Promise<StatementLine[]>;
+  deleteStatementLines(versionId: number): Promise<void>;
+  
+  // Statement Packs
+  getStatementPacks(versionId: number): Promise<StatementPack[]>;
+  getStatementPackById(id: number): Promise<StatementPack | undefined>;
+  createStatementPack(pack: InsertStatementPack): Promise<StatementPack>;
+  updateStatementPack(id: number, pack: Partial<InsertStatementPack>): Promise<StatementPack>;
+  deleteStatementPack(id: number): Promise<void>;
+  
+  // Statement Generation Helpers
+  generateProfitLossData(periodId?: number): Promise<StatementData>;
+  generateBalanceSheetData(periodId?: number): Promise<StatementData>;
+  generateCashFlowData(periodId?: number): Promise<StatementData>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -486,6 +530,30 @@ export class DatabaseStorage implements IStorage {
 
   async deleteJournalLines(journalId: number): Promise<void> {
     await db.delete(journalLines).where(eq(journalLines.journalId, journalId));
+  }
+
+  async getJournalsByAccountId(accountId: number): Promise<{ journal: JournalHeader; lines: JournalLine[] }[]> {
+    // Get all journal lines for this account in one query
+    const accountLines = await db.select()
+      .from(journalLines)
+      .where(eq(journalLines.accountId, accountId));
+    
+    if (accountLines.length === 0) return [];
+    
+    // Get unique journal IDs
+    const journalIds = [...new Set(accountLines.map(l => l.journalId))];
+    
+    // Get all relevant journals in one query
+    const journals = await db.select()
+      .from(journalHeaders)
+      .where(sql`${journalHeaders.id} IN (${sql.join(journalIds.map(id => sql`${id}`), sql`, `)})`)
+      .orderBy(desc(journalHeaders.journalDate));
+    
+    // Group results
+    return journals.map(journal => ({
+      journal,
+      lines: accountLines.filter(line => line.journalId === journal.id),
+    }));
   }
 
   // Ledger Balances
@@ -1136,6 +1204,394 @@ export class DatabaseStorage implements IStorage {
     }
 
     return result;
+  }
+
+  // ============================================
+  // Financial Statements
+  // ============================================
+  async getFinancialStatements(): Promise<FinancialStatement[]> {
+    return db.select().from(financialStatements).orderBy(desc(financialStatements.createdAt));
+  }
+
+  async getFinancialStatementById(id: number): Promise<FinancialStatement | undefined> {
+    const [statement] = await db.select().from(financialStatements).where(eq(financialStatements.id, id));
+    return statement;
+  }
+
+  async createFinancialStatement(statement: InsertFinancialStatement): Promise<FinancialStatement> {
+    const [created] = await db.insert(financialStatements).values(statement).returning();
+    return created;
+  }
+
+  async updateFinancialStatement(id: number, data: Partial<InsertFinancialStatement>): Promise<FinancialStatement> {
+    const [updated] = await db.update(financialStatements).set({ ...data, updatedAt: new Date() }).where(eq(financialStatements.id, id)).returning();
+    return updated;
+  }
+
+  async deleteFinancialStatement(id: number): Promise<void> {
+    await db.delete(financialStatements).where(eq(financialStatements.id, id));
+  }
+
+  // ============================================
+  // Statement Versions
+  // ============================================
+  async getStatementVersions(statementId: number): Promise<StatementVersion[]> {
+    return db.select().from(statementVersions).where(eq(statementVersions.statementId, statementId)).orderBy(desc(statementVersions.versionNumber));
+  }
+
+  async getStatementVersionById(id: number): Promise<StatementVersion | undefined> {
+    const [version] = await db.select().from(statementVersions).where(eq(statementVersions.id, id));
+    return version;
+  }
+
+  async createStatementVersion(version: InsertStatementVersion): Promise<StatementVersion> {
+    const [created] = await db.insert(statementVersions).values(version).returning();
+    return created;
+  }
+
+  async updateStatementVersion(id: number, data: Partial<InsertStatementVersion>): Promise<StatementVersion> {
+    const [updated] = await db.update(statementVersions).set(data).where(eq(statementVersions.id, id)).returning();
+    return updated;
+  }
+
+  async getLatestVersion(statementId: number): Promise<StatementVersion | undefined> {
+    const [version] = await db.select().from(statementVersions)
+      .where(eq(statementVersions.statementId, statementId))
+      .orderBy(desc(statementVersions.versionNumber))
+      .limit(1);
+    return version;
+  }
+
+  // ============================================
+  // Statement Lines
+  // ============================================
+  async getStatementLines(versionId: number): Promise<StatementLine[]> {
+    return db.select().from(statementLines).where(eq(statementLines.versionId, versionId)).orderBy(statementLines.lineNumber);
+  }
+
+  async createStatementLines(lines: InsertStatementLine[]): Promise<StatementLine[]> {
+    if (lines.length === 0) return [];
+    return db.insert(statementLines).values(lines).returning();
+  }
+
+  async deleteStatementLines(versionId: number): Promise<void> {
+    await db.delete(statementLines).where(eq(statementLines.versionId, versionId));
+  }
+
+  // ============================================
+  // Statement Packs
+  // ============================================
+  async getStatementPacks(versionId: number): Promise<StatementPack[]> {
+    return db.select().from(statementPacks).where(eq(statementPacks.versionId, versionId));
+  }
+
+  async getStatementPackById(id: number): Promise<StatementPack | undefined> {
+    const [pack] = await db.select().from(statementPacks).where(eq(statementPacks.id, id));
+    return pack;
+  }
+
+  async createStatementPack(pack: InsertStatementPack): Promise<StatementPack> {
+    const [created] = await db.insert(statementPacks).values(pack).returning();
+    return created;
+  }
+
+  async updateStatementPack(id: number, data: Partial<InsertStatementPack>): Promise<StatementPack> {
+    const [updated] = await db.update(statementPacks).set(data).where(eq(statementPacks.id, id)).returning();
+    return updated;
+  }
+
+  async deleteStatementPack(id: number): Promise<void> {
+    await db.delete(statementPacks).where(eq(statementPacks.id, id));
+  }
+
+  // ============================================
+  // Statement Generation Helpers
+  // ============================================
+  async generateProfitLossData(periodId?: number): Promise<StatementData> {
+    const accounts = await this.getChartOfAccounts();
+    const revenueAccounts = accounts.filter(a => a.type === "revenue");
+    const expenseAccounts = accounts.filter(a => a.type === "expense");
+    
+    const lines: StatementData["lines"] = [];
+    let lineNumber = 1;
+    let totalRevenue = 0;
+    let totalExpenses = 0;
+
+    // Revenue Section
+    lines.push({ lineNumber: lineNumber++, label: "Revenue", lineType: "header", amount: "0", isBold: true });
+    
+    for (const account of revenueAccounts) {
+      let amount = 0;
+      if (periodId) {
+        const balance = await this.getLedgerBalance(account.id, periodId);
+        if (balance) {
+          amount = parseFloat(balance.closingCredit || "0") - parseFloat(balance.closingDebit || "0");
+        }
+      } else {
+        const balances = await db.select().from(ledgerBalances).where(eq(ledgerBalances.accountId, account.id));
+        for (const b of balances) {
+          amount += parseFloat(b.closingCredit || "0") - parseFloat(b.closingDebit || "0");
+        }
+      }
+      if (amount !== 0) {
+        totalRevenue += amount;
+        lines.push({
+          lineNumber: lineNumber++,
+          label: account.name,
+          lineType: "account",
+          accountId: account.id,
+          accountCode: account.code,
+          accountName: account.name,
+          amount: amount.toFixed(2),
+          indentLevel: 1,
+        });
+      }
+    }
+    
+    lines.push({ lineNumber: lineNumber++, label: "Total Revenue", lineType: "subtotal", amount: totalRevenue.toFixed(2), isBold: true });
+    lines.push({ lineNumber: lineNumber++, label: "", lineType: "spacer", amount: "0" });
+
+    // Expenses Section
+    lines.push({ lineNumber: lineNumber++, label: "Expenses", lineType: "header", amount: "0", isBold: true });
+    
+    for (const account of expenseAccounts) {
+      let amount = 0;
+      if (periodId) {
+        const balance = await this.getLedgerBalance(account.id, periodId);
+        if (balance) {
+          amount = parseFloat(balance.closingDebit || "0") - parseFloat(balance.closingCredit || "0");
+        }
+      } else {
+        const balances = await db.select().from(ledgerBalances).where(eq(ledgerBalances.accountId, account.id));
+        for (const b of balances) {
+          amount += parseFloat(b.closingDebit || "0") - parseFloat(b.closingCredit || "0");
+        }
+      }
+      if (amount !== 0) {
+        totalExpenses += amount;
+        lines.push({
+          lineNumber: lineNumber++,
+          label: account.name,
+          lineType: "account",
+          accountId: account.id,
+          accountCode: account.code,
+          accountName: account.name,
+          amount: amount.toFixed(2),
+          isNegated: true,
+          indentLevel: 1,
+        });
+      }
+    }
+    
+    lines.push({ lineNumber: lineNumber++, label: "Total Expenses", lineType: "subtotal", amount: totalExpenses.toFixed(2), isBold: true });
+    lines.push({ lineNumber: lineNumber++, label: "", lineType: "spacer", amount: "0" });
+
+    // Net Income
+    const netIncome = totalRevenue - totalExpenses;
+    lines.push({ lineNumber: lineNumber++, label: "Net Income", lineType: "total", amount: netIncome.toFixed(2), isBold: true });
+
+    return {
+      generatedAt: new Date().toISOString(),
+      lines,
+      totals: {
+        totalRevenue: totalRevenue.toFixed(2),
+        totalExpenses: totalExpenses.toFixed(2),
+        netIncome: netIncome.toFixed(2),
+      },
+    };
+  }
+
+  async generateBalanceSheetData(periodId?: number): Promise<StatementData> {
+    const accounts = await this.getChartOfAccounts();
+    const assetAccounts = accounts.filter(a => a.type === "asset");
+    const liabilityAccounts = accounts.filter(a => a.type === "liability");
+    const equityAccounts = accounts.filter(a => a.type === "equity");
+    
+    const lines: StatementData["lines"] = [];
+    let lineNumber = 1;
+    let totalAssets = 0;
+    let totalLiabilities = 0;
+    let totalEquity = 0;
+
+    // Assets Section
+    lines.push({ lineNumber: lineNumber++, label: "Assets", lineType: "header", amount: "0", isBold: true });
+    
+    for (const account of assetAccounts) {
+      let amount = 0;
+      if (periodId) {
+        const balance = await this.getLedgerBalance(account.id, periodId);
+        if (balance) {
+          amount = parseFloat(balance.closingDebit || "0") - parseFloat(balance.closingCredit || "0");
+        }
+      } else {
+        const balances = await db.select().from(ledgerBalances).where(eq(ledgerBalances.accountId, account.id));
+        for (const b of balances) {
+          amount += parseFloat(b.closingDebit || "0") - parseFloat(b.closingCredit || "0");
+        }
+      }
+      if (amount !== 0) {
+        totalAssets += amount;
+        lines.push({
+          lineNumber: lineNumber++,
+          label: account.name,
+          lineType: "account",
+          accountId: account.id,
+          accountCode: account.code,
+          accountName: account.name,
+          amount: amount.toFixed(2),
+          indentLevel: 1,
+        });
+      }
+    }
+    
+    lines.push({ lineNumber: lineNumber++, label: "Total Assets", lineType: "subtotal", amount: totalAssets.toFixed(2), isBold: true });
+    lines.push({ lineNumber: lineNumber++, label: "", lineType: "spacer", amount: "0" });
+
+    // Liabilities Section
+    lines.push({ lineNumber: lineNumber++, label: "Liabilities", lineType: "header", amount: "0", isBold: true });
+    
+    for (const account of liabilityAccounts) {
+      let amount = 0;
+      if (periodId) {
+        const balance = await this.getLedgerBalance(account.id, periodId);
+        if (balance) {
+          amount = parseFloat(balance.closingCredit || "0") - parseFloat(balance.closingDebit || "0");
+        }
+      } else {
+        const balances = await db.select().from(ledgerBalances).where(eq(ledgerBalances.accountId, account.id));
+        for (const b of balances) {
+          amount += parseFloat(b.closingCredit || "0") - parseFloat(b.closingDebit || "0");
+        }
+      }
+      if (amount !== 0) {
+        totalLiabilities += amount;
+        lines.push({
+          lineNumber: lineNumber++,
+          label: account.name,
+          lineType: "account",
+          accountId: account.id,
+          accountCode: account.code,
+          accountName: account.name,
+          amount: amount.toFixed(2),
+          indentLevel: 1,
+        });
+      }
+    }
+    
+    lines.push({ lineNumber: lineNumber++, label: "Total Liabilities", lineType: "subtotal", amount: totalLiabilities.toFixed(2), isBold: true });
+    lines.push({ lineNumber: lineNumber++, label: "", lineType: "spacer", amount: "0" });
+
+    // Equity Section
+    lines.push({ lineNumber: lineNumber++, label: "Equity", lineType: "header", amount: "0", isBold: true });
+    
+    for (const account of equityAccounts) {
+      let amount = 0;
+      if (periodId) {
+        const balance = await this.getLedgerBalance(account.id, periodId);
+        if (balance) {
+          amount = parseFloat(balance.closingCredit || "0") - parseFloat(balance.closingDebit || "0");
+        }
+      } else {
+        const balances = await db.select().from(ledgerBalances).where(eq(ledgerBalances.accountId, account.id));
+        for (const b of balances) {
+          amount += parseFloat(b.closingCredit || "0") - parseFloat(b.closingDebit || "0");
+        }
+      }
+      if (amount !== 0) {
+        totalEquity += amount;
+        lines.push({
+          lineNumber: lineNumber++,
+          label: account.name,
+          lineType: "account",
+          accountId: account.id,
+          accountCode: account.code,
+          accountName: account.name,
+          amount: amount.toFixed(2),
+          indentLevel: 1,
+        });
+      }
+    }
+    
+    // Add retained earnings (net income from P&L)
+    const pnlData = await this.generateProfitLossData(periodId);
+    const retainedEarnings = parseFloat(pnlData.totals.netIncome || "0");
+    if (retainedEarnings !== 0) {
+      totalEquity += retainedEarnings;
+      lines.push({
+        lineNumber: lineNumber++,
+        label: "Retained Earnings (Current Period)",
+        lineType: "account",
+        amount: retainedEarnings.toFixed(2),
+        indentLevel: 1,
+      });
+    }
+    
+    lines.push({ lineNumber: lineNumber++, label: "Total Equity", lineType: "subtotal", amount: totalEquity.toFixed(2), isBold: true });
+    lines.push({ lineNumber: lineNumber++, label: "", lineType: "spacer", amount: "0" });
+
+    // Total Liabilities & Equity
+    const totalLiabilitiesAndEquity = totalLiabilities + totalEquity;
+    lines.push({ lineNumber: lineNumber++, label: "Total Liabilities & Equity", lineType: "total", amount: totalLiabilitiesAndEquity.toFixed(2), isBold: true });
+
+    return {
+      generatedAt: new Date().toISOString(),
+      lines,
+      totals: {
+        totalAssets: totalAssets.toFixed(2),
+        totalLiabilities: totalLiabilities.toFixed(2),
+        totalEquity: totalEquity.toFixed(2),
+      },
+    };
+  }
+
+  async generateCashFlowData(periodId?: number): Promise<StatementData> {
+    // Simple cash flow based on payment records
+    const allPayments = await this.getPayments();
+    const lines: StatementData["lines"] = [];
+    let lineNumber = 1;
+    
+    let operatingCashIn = 0;
+    let operatingCashOut = 0;
+
+    // Filter payments by period if specified
+    for (const payment of allPayments) {
+      if (payment.status !== "completed") continue;
+      const amount = parseFloat(payment.amount);
+      
+      if (payment.paymentType === "incoming") {
+        operatingCashIn += amount;
+      } else {
+        operatingCashOut += amount;
+      }
+    }
+
+    // Operating Activities
+    lines.push({ lineNumber: lineNumber++, label: "Cash Flows from Operating Activities", lineType: "header", amount: "0", isBold: true });
+    lines.push({ lineNumber: lineNumber++, label: "Cash received from customers", lineType: "account", amount: operatingCashIn.toFixed(2), indentLevel: 1 });
+    lines.push({ lineNumber: lineNumber++, label: "Cash paid to vendors", lineType: "account", amount: (-operatingCashOut).toFixed(2), isNegated: true, indentLevel: 1 });
+    
+    const netOperating = operatingCashIn - operatingCashOut;
+    lines.push({ lineNumber: lineNumber++, label: "Net Cash from Operating Activities", lineType: "subtotal", amount: netOperating.toFixed(2), isBold: true });
+    lines.push({ lineNumber: lineNumber++, label: "", lineType: "spacer", amount: "0" });
+
+    // Investing Activities (placeholder)
+    lines.push({ lineNumber: lineNumber++, label: "Cash Flows from Investing Activities", lineType: "header", amount: "0", isBold: true });
+    lines.push({ lineNumber: lineNumber++, label: "Net Cash from Investing Activities", lineType: "subtotal", amount: "0.00", isBold: true });
+    lines.push({ lineNumber: lineNumber++, label: "", lineType: "spacer", amount: "0" });
+
+    // Financing Activities (placeholder)
+    lines.push({ lineNumber: lineNumber++, label: "Cash Flows from Financing Activities", lineType: "header", amount: "0", isBold: true });
+    lines.push({ lineNumber: lineNumber++, label: "Net Cash from Financing Activities", lineType: "subtotal", amount: "0.00", isBold: true });
+    lines.push({ lineNumber: lineNumber++, label: "", lineType: "spacer", amount: "0" });
+
+    // Net Change in Cash
+    lines.push({ lineNumber: lineNumber++, label: "Net Change in Cash", lineType: "total", amount: netOperating.toFixed(2), isBold: true });
+
+    return {
+      generatedAt: new Date().toISOString(),
+      lines,
+      totals: {},
+    };
   }
 }
 

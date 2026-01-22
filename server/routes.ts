@@ -1335,6 +1335,505 @@ Keep it brief, professional, and courteous.`;
     });
   });
 
+  // ============================================
+  // Financial Statements
+  // ============================================
+  app.get("/api/financial-statements", isAuthenticated, async (req: Request, res: Response) => {
+    const statements = await storage.getFinancialStatements();
+    res.json(statements);
+  });
+
+  app.get("/api/financial-statements/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id);
+    const statement = await storage.getFinancialStatementById(id);
+    if (!statement) {
+      return res.status(404).json({ message: "Statement not found" });
+    }
+    res.json(statement);
+  });
+
+  app.post("/api/financial-statements", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const statement = await storage.createFinancialStatement({
+        ...req.body,
+        createdBy: req.session.userId,
+      });
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_financial_statement",
+        entityType: "financial_statement",
+        entityId: statement.id,
+        newValues: req.body,
+      });
+      res.json(statement);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      throw error;
+    }
+  });
+
+  app.patch("/api/financial-statements/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id);
+    const existing = await storage.getFinancialStatementById(id);
+    if (!existing) {
+      return res.status(404).json({ message: "Statement not found" });
+    }
+    const updated = await storage.updateFinancialStatement(id, req.body);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "update_financial_statement",
+      entityType: "financial_statement",
+      entityId: id,
+      oldValues: existing,
+      newValues: req.body,
+    });
+    res.json(updated);
+  });
+
+  app.delete("/api/financial-statements/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id);
+    const existing = await storage.getFinancialStatementById(id);
+    if (!existing) {
+      return res.status(404).json({ message: "Statement not found" });
+    }
+    await storage.deleteFinancialStatement(id);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "delete_financial_statement",
+      entityType: "financial_statement",
+      entityId: id,
+      oldValues: existing,
+    });
+    res.json({ message: "Statement deleted" });
+  });
+
+  // Statement Versions
+  app.get("/api/financial-statements/:statementId/versions", isAuthenticated, async (req: Request, res: Response) => {
+    const statementId = parseInt(req.params.statementId);
+    const versions = await storage.getStatementVersions(statementId);
+    res.json(versions);
+  });
+
+  app.get("/api/statement-versions/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id);
+    const version = await storage.getStatementVersionById(id);
+    if (!version) {
+      return res.status(404).json({ message: "Version not found" });
+    }
+    res.json(version);
+  });
+
+  app.post("/api/financial-statements/:statementId/versions", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const statementId = parseInt(req.params.statementId);
+      const statement = await storage.getFinancialStatementById(statementId);
+      if (!statement) {
+        return res.status(404).json({ message: "Statement not found" });
+      }
+      
+      // Get next version number
+      const existingVersions = await storage.getStatementVersions(statementId);
+      const nextVersionNumber = existingVersions.length > 0 
+        ? Math.max(...existingVersions.map(v => v.versionNumber)) + 1 
+        : 1;
+      
+      const version = await storage.createStatementVersion({
+        statementId,
+        versionNumber: nextVersionNumber,
+        status: "draft",
+        createdBy: req.session.userId,
+        ...req.body,
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_statement_version",
+        entityType: "statement_version",
+        entityId: version.id,
+        newValues: { statementId, versionNumber: nextVersionNumber },
+      });
+      res.json(version);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      throw error;
+    }
+  });
+
+  app.patch("/api/statement-versions/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id);
+    const existing = await storage.getStatementVersionById(id);
+    if (!existing) {
+      return res.status(404).json({ message: "Version not found" });
+    }
+    
+    // Handle status transitions
+    const { status } = req.body;
+    const updateData: any = { ...req.body };
+    
+    if (status === "approved" && existing.status !== "approved") {
+      updateData.approvedBy = req.session.userId;
+      updateData.approvedAt = new Date();
+    }
+    if (status === "published" && existing.status !== "published") {
+      updateData.publishedBy = req.session.userId;
+      updateData.publishedAt = new Date();
+    }
+    
+    const updated = await storage.updateStatementVersion(id, updateData);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "update_statement_version",
+      entityType: "statement_version",
+      entityId: id,
+      oldValues: existing,
+      newValues: updateData,
+    });
+    res.json(updated);
+  });
+
+  // Generate Statement Data
+  app.post("/api/financial-statements/:statementId/generate", isAuthenticated, async (req: Request, res: Response) => {
+    const statementId = parseInt(req.params.statementId);
+    const statement = await storage.getFinancialStatementById(statementId);
+    if (!statement) {
+      return res.status(404).json({ message: "Statement not found" });
+    }
+    
+    const periodId = statement.periodId || undefined;
+    let data;
+    
+    switch (statement.type) {
+      case "profit_loss":
+        data = await storage.generateProfitLossData(periodId);
+        break;
+      case "balance_sheet":
+        data = await storage.generateBalanceSheetData(periodId);
+        break;
+      case "cash_flow":
+        data = await storage.generateCashFlowData(periodId);
+        break;
+      case "trial_balance":
+        // Convert trial balance to statement format
+        const trialBalance = await storage.getTrialBalance(periodId);
+        const lines = trialBalance.map((item, index) => ({
+          lineNumber: index + 1,
+          label: item.account.name,
+          lineType: "account" as const,
+          accountId: item.account.id,
+          accountCode: item.account.code,
+          accountName: item.account.name,
+          amount: (parseFloat(item.debit) - parseFloat(item.credit)).toFixed(2),
+        }));
+        const totalDebit = trialBalance.reduce((sum, item) => sum + parseFloat(item.debit), 0);
+        const totalCredit = trialBalance.reduce((sum, item) => sum + parseFloat(item.credit), 0);
+        data = {
+          generatedAt: new Date().toISOString(),
+          lines,
+          totals: {
+            totalDebit: totalDebit.toFixed(2),
+            totalCredit: totalCredit.toFixed(2),
+          },
+        };
+        break;
+      default:
+        return res.status(400).json({ message: `Unknown statement type: ${statement.type}` });
+    }
+    
+    // Create new version with generated data
+    const existingVersions = await storage.getStatementVersions(statementId);
+    const nextVersionNumber = existingVersions.length > 0 
+      ? Math.max(...existingVersions.map(v => v.versionNumber)) + 1 
+      : 1;
+    
+    const version = await storage.createStatementVersion({
+      statementId,
+      versionNumber: nextVersionNumber,
+      status: "draft",
+      data,
+      createdBy: req.session.userId,
+    });
+    
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "generate_statement",
+      entityType: "statement_version",
+      entityId: version.id,
+      newValues: { statementId, type: statement.type, versionNumber: nextVersionNumber },
+    });
+    
+    res.json(version);
+  });
+
+  // Statement Lines
+  app.get("/api/statement-versions/:versionId/lines", isAuthenticated, async (req: Request, res: Response) => {
+    const versionId = parseInt(req.params.versionId);
+    const lines = await storage.getStatementLines(versionId);
+    res.json(lines);
+  });
+
+  // Drilldown: Get journals for an account (efficient query)
+  app.get("/api/accounts/:accountId/journals", isAuthenticated, async (req: Request, res: Response) => {
+    const accountId = parseInt(req.params.accountId);
+    const result = await storage.getJournalsByAccountId(accountId);
+    res.json(result);
+  });
+
+  // Statement Packs
+  app.get("/api/statement-versions/:versionId/packs", isAuthenticated, async (req: Request, res: Response) => {
+    const versionId = parseInt(req.params.versionId);
+    const packs = await storage.getStatementPacks(versionId);
+    res.json(packs);
+  });
+
+  app.get("/api/statement-packs/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id);
+    const pack = await storage.getStatementPackById(id);
+    if (!pack) {
+      return res.status(404).json({ message: "Pack not found" });
+    }
+    res.json(pack);
+  });
+
+  app.post("/api/statement-versions/:versionId/packs", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const versionId = parseInt(req.params.versionId);
+      const version = await storage.getStatementVersionById(versionId);
+      if (!version) {
+        return res.status(404).json({ message: "Version not found" });
+      }
+      
+      const pack = await storage.createStatementPack({
+        versionId,
+        ...req.body,
+        createdBy: req.session.userId,
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_statement_pack",
+        entityType: "statement_pack",
+        entityId: pack.id,
+        newValues: { versionId, packType: req.body.packType },
+      });
+      res.json(pack);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      throw error;
+    }
+  });
+
+  app.patch("/api/statement-packs/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id);
+    const existing = await storage.getStatementPackById(id);
+    if (!existing) {
+      return res.status(404).json({ message: "Pack not found" });
+    }
+    
+    const updateData: any = { ...req.body };
+    if (req.body.publish && !existing.publishedAt) {
+      updateData.publishedBy = req.session.userId;
+      updateData.publishedAt = new Date();
+    }
+    
+    const updated = await storage.updateStatementPack(id, updateData);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "update_statement_pack",
+      entityType: "statement_pack",
+      entityId: id,
+      oldValues: existing,
+      newValues: updateData,
+    });
+    res.json(updated);
+  });
+
+  app.delete("/api/statement-packs/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id);
+    const existing = await storage.getStatementPackById(id);
+    if (!existing) {
+      return res.status(404).json({ message: "Pack not found" });
+    }
+    await storage.deleteStatementPack(id);
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: "delete_statement_pack",
+      entityType: "statement_pack",
+      entityId: id,
+      oldValues: existing,
+    });
+    res.json({ message: "Pack deleted" });
+  });
+
+  // Generate statement preview (P&L, Balance Sheet, Cash Flow)
+  app.get("/api/statements/preview/:type", isAuthenticated, async (req: Request, res: Response) => {
+    const type = req.params.type;
+    const periodId = req.query.periodId ? parseInt(req.query.periodId as string) : undefined;
+    
+    let data;
+    switch (type) {
+      case "profit_loss":
+        data = await storage.generateProfitLossData(periodId);
+        break;
+      case "balance_sheet":
+        data = await storage.generateBalanceSheetData(periodId);
+        break;
+      case "cash_flow":
+        data = await storage.generateCashFlowData(periodId);
+        break;
+      default:
+        return res.status(400).json({ message: `Unknown statement type: ${type}` });
+    }
+    
+    res.json(data);
+  });
+
+  // Export statement version as Excel
+  app.get("/api/statement-versions/:id/export/excel", isAuthenticated, async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id);
+    const version = await storage.getStatementVersionById(id);
+    if (!version || !version.data) {
+      return res.status(404).json({ message: "Version not found or no data" });
+    }
+    
+    const statement = await storage.getFinancialStatementById(version.statementId);
+    const data = version.data as any;
+    
+    // Create Excel workbook
+    const ExcelJS = require("exceljs");
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet(statement?.name || "Financial Statement");
+    
+    // Set column widths
+    worksheet.columns = [
+      { key: "label", header: "Description", width: 50 },
+      { key: "amount", header: "Amount", width: 20 },
+    ];
+    
+    // Add header
+    worksheet.addRow({ label: statement?.name || "Financial Statement", amount: "" });
+    worksheet.addRow({ label: `Generated: ${new Date(data.generatedAt).toLocaleDateString()}`, amount: "" });
+    worksheet.addRow({ label: "", amount: "" });
+    
+    // Add statement lines
+    for (const line of data.lines) {
+      if (line.lineType === "spacer") {
+        worksheet.addRow({ label: "", amount: "" });
+        continue;
+      }
+      
+      const indent = "  ".repeat(line.indentLevel || 0);
+      const label = `${indent}${line.accountCode ? `${line.accountCode} - ` : ""}${line.label}`;
+      const amount = line.lineType === "header" ? "" : parseFloat(line.amount || "0");
+      
+      const row = worksheet.addRow({ label, amount });
+      
+      if (line.isBold || line.lineType === "header" || line.lineType === "total") {
+        row.font = { bold: true };
+      }
+      if (line.lineType === "total") {
+        row.getCell(2).border = { top: { style: "double" } };
+      }
+    }
+    
+    // Format amount column as currency
+    worksheet.getColumn("amount").numFmt = "$#,##0.00;($#,##0.00)";
+    
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="${statement?.name || "statement"}_v${version.versionNumber}.xlsx"`);
+    
+    await workbook.xlsx.write(res);
+    res.end();
+  });
+
+  // Export statement version as PDF (HTML format for browser rendering)
+  app.get("/api/statement-versions/:id/export/pdf", isAuthenticated, async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id);
+    const version = await storage.getStatementVersionById(id);
+    if (!version || !version.data) {
+      return res.status(404).json({ message: "Version not found or no data" });
+    }
+    
+    const statement = await storage.getFinancialStatementById(version.statementId);
+    const data = version.data as any;
+    
+    // Generate HTML for PDF printing
+    const formatCurrency = (value: string) => {
+      const num = parseFloat(value || "0");
+      return `$${Math.abs(num).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    };
+    
+    let html = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>${statement?.name || "Financial Statement"}</title>
+  <style>
+    body { font-family: Inter, system-ui, sans-serif; margin: 40px; color: #1a1a1a; }
+    h1 { font-size: 24px; margin-bottom: 8px; }
+    .meta { color: #666; font-size: 12px; margin-bottom: 24px; }
+    table { width: 100%; border-collapse: collapse; }
+    td { padding: 8px 12px; border-bottom: 1px solid #eee; }
+    .header { background: #f5f5f5; font-weight: 600; }
+    .total { font-weight: 700; border-top: 2px solid #333; }
+    .subtotal { font-weight: 500; }
+    .amount { text-align: right; font-family: "JetBrains Mono", monospace; }
+    .negative { color: #dc2626; }
+    .indent-1 { padding-left: 32px; }
+    .indent-2 { padding-left: 52px; }
+    .spacer { height: 16px; }
+    @media print { body { margin: 20px; } }
+  </style>
+</head>
+<body>
+  <h1>${statement?.name || "Financial Statement"}</h1>
+  <div class="meta">
+    Version ${version.versionNumber} | Generated: ${new Date(data.generatedAt).toLocaleDateString()} | Status: ${version.status}
+  </div>
+  <table>
+    <tbody>
+`;
+    
+    for (const line of data.lines) {
+      if (line.lineType === "spacer") {
+        html += `<tr class="spacer"><td colspan="2"></td></tr>`;
+        continue;
+      }
+      
+      const classes = [];
+      if (line.lineType === "header") classes.push("header");
+      if (line.lineType === "total") classes.push("total");
+      if (line.lineType === "subtotal") classes.push("subtotal");
+      if (line.indentLevel) classes.push(`indent-${line.indentLevel}`);
+      
+      const amountNum = parseFloat(line.amount || "0");
+      const amountClass = amountNum < 0 ? "amount negative" : "amount";
+      const displayAmount = line.lineType === "header" ? "" : 
+        (line.isNegated ? `(${formatCurrency(line.amount)})` : formatCurrency(line.amount));
+      
+      html += `
+      <tr class="${classes.join(" ")}">
+        <td>${line.accountCode ? `<span style="color:#666;font-size:11px">${line.accountCode}</span> ` : ""}${line.label}</td>
+        <td class="${amountClass}">${displayAmount}</td>
+      </tr>`;
+    }
+    
+    html += `
+    </tbody>
+  </table>
+</body>
+</html>`;
+    
+    res.setHeader("Content-Type", "text/html");
+    res.send(html);
+  });
+
   // Budgets
   app.get("/api/budgets", isAuthenticated, async (req: Request, res: Response) => {
     const budgets = await storage.getBudgets();
