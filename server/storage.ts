@@ -124,6 +124,7 @@ export interface IStorage {
   getPayments(): Promise<Payment[]>;
   getPaymentById(id: number): Promise<Payment | undefined>;
   createPayment(payment: InsertPayment): Promise<Payment>;
+  updatePayment(id: number, data: Partial<InsertPayment>): Promise<Payment>;
   
   // Journals
   getJournals(): Promise<JournalHeader[]>;
@@ -387,6 +388,11 @@ export class DatabaseStorage implements IStorage {
   async createPayment(payment: InsertPayment): Promise<Payment> {
     const [created] = await db.insert(payments).values(payment).returning();
     return created;
+  }
+
+  async updatePayment(id: number, data: Partial<InsertPayment>): Promise<Payment> {
+    const [updated] = await db.update(payments).set(data).where(eq(payments.id, id)).returning();
+    return updated;
   }
 
   // Journals

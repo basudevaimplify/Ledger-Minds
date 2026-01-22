@@ -1109,6 +1109,47 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
+  app.patch("/api/payments/:id", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const payment = await storage.getPaymentById(id);
+      if (!payment) {
+        return res.status(404).json({ message: "Payment not found" });
+      }
+
+      // Only allow updating specific fields - status for voiding, reference/description for updates
+      const updateSchema = z.object({
+        status: z.enum(["pending", "completed", "voided", "unallocated"]).optional(),
+        reference: z.string().optional(),
+        bankReference: z.string().optional(),
+        description: z.string().optional(),
+      });
+
+      const validatedData = updateSchema.parse(req.body);
+      
+      // Prevent voiding already voided payments
+      if (validatedData.status === "voided" && payment.status === "voided") {
+        return res.status(400).json({ message: "Payment is already voided" });
+      }
+
+      const updatedPayment = await storage.updatePayment(id, validatedData);
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: validatedData.status === "voided" ? "void_payment" : "update_payment",
+        entityType: "payment",
+        entityId: id,
+        oldValues: payment,
+        newValues: updatedPayment,
+      });
+      res.json(updatedPayment);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      throw error;
+    }
+  });
+
   // Journals
   app.get("/api/journals", isAuthenticated, async (req: Request, res: Response) => {
     const journals = await storage.getJournals();
