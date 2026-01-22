@@ -565,10 +565,13 @@ export async function registerRoutes(
 
   app.post("/api/invoices", isAuthenticated, async (req: Request, res: Response) => {
     try {
-      const validatedData = insertInvoiceSchema.parse({
+      const body = {
         ...req.body,
         createdBy: req.session.userId,
-      });
+        invoiceDate: req.body.invoiceDate ? new Date(req.body.invoiceDate) : undefined,
+        dueDate: req.body.dueDate ? new Date(req.body.dueDate) : undefined,
+      };
+      const validatedData = insertInvoiceSchema.parse(body);
       const invoice = await storage.createInvoice(validatedData);
       await storage.createAuditLog({
         userId: req.session.userId,
@@ -587,7 +590,10 @@ export async function registerRoutes(
   });
 
   app.patch("/api/invoices/:id", isAuthenticated, async (req: Request, res: Response) => {
-    const invoice = await storage.updateInvoice(parseInt(req.params.id), req.body);
+    const body = { ...req.body };
+    if (body.invoiceDate) body.invoiceDate = new Date(body.invoiceDate);
+    if (body.dueDate) body.dueDate = new Date(body.dueDate);
+    const invoice = await storage.updateInvoice(parseInt(req.params.id), body);
     await storage.createAuditLog({
       userId: req.session.userId,
       action: "update_invoice",
