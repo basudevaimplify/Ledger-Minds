@@ -84,6 +84,35 @@ The central hub for natural-language finance operations with guided conversation
 - Quick reply buttons: Numbered options for follow-up actions
 - Provenance badges: Source citations for transparency
 
+## RBAC & Access Control
+
+**8 Persona Role-Based Access Control:**
+- **finance_admin** (ORG scope): Full access - config, all approvals, posting, close, all view/manage permissions
+- **finance_approver**: Approval permissions for bills, invoices, journals, payments + view permissions
+- **project_owner** (PROJECT scope): View/create bills and invoices for their projects
+- **sales_crm_owner** (CLIENT scope): View customers, create invoices for their clients
+- **leadership** (READ-ONLY): View statements, reports, budgets
+- **investor** (READ-ONLY): View investor pack and statements only
+- **platform_admin**: Manage RBAC, integrations, users, audit export
+- **employee**: Dashboard access, expense submission
+
+**Middleware Enforcement:**
+- `requirePermission(permission)`: Enforces single permission check
+- `requireAnyPermission(...permissions)`: Enforces any-of permission check
+- Applied to 60+ routes covering all finance operations
+
+**Document ACL:**
+- Documents have `accessRoles` field limiting which roles can access
+- `checkDocumentAccess()` enforced on list, get, download, process, link, review, delete
+
+**Scope-Based Data Filtering:**
+- `getScopeFilter()` returns scope (all/project/client/own) based on role
+- Applied to invoices, vendor bills, payments, budgets, documents
+
+**Immutable Audit Logs:**
+- 70+ createAuditLog calls covering: postings, approvals, reversals, exports, document access, reconciliation, close actions
+- Supports filtering by date, action, entity type; CSV export; old/new value comparison
+
 ## Running the Project
 - The app runs on port 5000 via `npm run dev`
 - Database schema pushed via `npm run db:push`
