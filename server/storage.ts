@@ -60,6 +60,8 @@ import {
   type InsertCloseCycle,
   type CloseTask,
   type InsertCloseTask,
+  type CloseEvidence,
+  type InsertCloseEvidence,
   type ApprovalRequest,
   type InsertApprovalRequest,
   type ApprovalRule,
@@ -172,7 +174,15 @@ export interface IStorage {
   
   // Close Cycles
   getCloseCycles(): Promise<CloseCycle[]>;
+  getCloseCycleById(id: number): Promise<CloseCycle | undefined>;
+  createCloseCycle(cycle: InsertCloseCycle): Promise<CloseCycle>;
+  updateCloseCycle(id: number, cycle: Partial<InsertCloseCycle>): Promise<CloseCycle>;
   getCloseTasks(cycleId?: number): Promise<CloseTask[]>;
+  getCloseTaskById(id: number): Promise<CloseTask | undefined>;
+  createCloseTask(task: InsertCloseTask): Promise<CloseTask>;
+  updateCloseTask(id: number, task: Partial<InsertCloseTask>): Promise<CloseTask>;
+  getCloseEvidence(taskId: number): Promise<CloseEvidence[]>;
+  createCloseEvidence(evidence: InsertCloseEvidence): Promise<CloseEvidence>;
   
   // Approvals
   getApprovalRequests(): Promise<ApprovalRequest[]>;
@@ -633,6 +643,45 @@ export class DatabaseStorage implements IStorage {
       return db.select().from(closeTasks).where(eq(closeTasks.cycleId, cycleId)).orderBy(closeTasks.order);
     }
     return db.select().from(closeTasks).orderBy(closeTasks.order);
+  }
+
+  async getCloseCycleById(id: number): Promise<CloseCycle | undefined> {
+    const [cycle] = await db.select().from(closeCycles).where(eq(closeCycles.id, id));
+    return cycle;
+  }
+
+  async createCloseCycle(cycle: InsertCloseCycle): Promise<CloseCycle> {
+    const [created] = await db.insert(closeCycles).values(cycle).returning();
+    return created;
+  }
+
+  async updateCloseCycle(id: number, cycle: Partial<InsertCloseCycle>): Promise<CloseCycle> {
+    const [updated] = await db.update(closeCycles).set(cycle).where(eq(closeCycles.id, id)).returning();
+    return updated;
+  }
+
+  async getCloseTaskById(id: number): Promise<CloseTask | undefined> {
+    const [task] = await db.select().from(closeTasks).where(eq(closeTasks.id, id));
+    return task;
+  }
+
+  async createCloseTask(task: InsertCloseTask): Promise<CloseTask> {
+    const [created] = await db.insert(closeTasks).values(task).returning();
+    return created;
+  }
+
+  async updateCloseTask(id: number, task: Partial<InsertCloseTask>): Promise<CloseTask> {
+    const [updated] = await db.update(closeTasks).set(task).where(eq(closeTasks.id, id)).returning();
+    return updated;
+  }
+
+  async getCloseEvidence(taskId: number): Promise<CloseEvidence[]> {
+    return db.select().from(closeEvidence).where(eq(closeEvidence.taskId, taskId)).orderBy(desc(closeEvidence.createdAt));
+  }
+
+  async createCloseEvidence(evidence: InsertCloseEvidence): Promise<CloseEvidence> {
+    const [created] = await db.insert(closeEvidence).values(evidence).returning();
+    return created;
   }
 
   // Approvals

@@ -1813,10 +1813,225 @@ Keep it brief, professional, and courteous.`;
     res.json(cycles);
   });
 
+  app.post("/api/close-cycles", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const { name, periodType, periodStart, periodEnd, tasks } = req.body;
+      
+      if (!name || !periodType || !periodStart || !periodEnd) {
+        return res.status(400).json({ message: "Missing required fields: name, periodType, periodStart, periodEnd" });
+      }
+      
+      const validPeriodTypes = ["monthly", "quarterly", "annual"];
+      if (!validPeriodTypes.includes(periodType)) {
+        return res.status(400).json({ message: "Invalid period type" });
+      }
+      
+      const cycle = await storage.createCloseCycle({
+        name,
+        periodType,
+        periodStart: new Date(periodStart),
+        periodEnd: new Date(periodEnd),
+        status: "open",
+      });
+
+      if (tasks && tasks.length > 0) {
+        for (let i = 0; i < tasks.length; i++) {
+          await storage.createCloseTask({
+            cycleId: cycle.id,
+            name: tasks[i].name,
+            description: tasks[i].description || null,
+            assigneeId: tasks[i].assigneeId || null,
+            dueDate: tasks[i].dueDate ? new Date(tasks[i].dueDate) : null,
+            status: "pending",
+            order: i + 1,
+            dependsOnTaskId: tasks[i].dependsOnTaskId || null,
+          });
+        }
+      }
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_close_cycle",
+        entityType: "close_cycle",
+        entityId: cycle.id,
+        newValues: { name, periodType },
+      });
+
+      res.json(cycle);
+    } catch (error) {
+      console.error("Create close cycle error:", error);
+      res.status(500).json({ message: "Failed to create close cycle" });
+    }
+  });
+
+  app.patch("/api/close-cycles/:id", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const cycleId = parseInt(req.params.id);
+      const updates = req.body;
+      
+      if (updates.status === "closed") {
+        const tasks = await storage.getCloseTasks(cycleId);
+        const allCompleted = tasks.length > 0 && tasks.every(t => t.status === "completed");
+        
+        if (!allCompleted) {
+          return res.status(400).json({ 
+            message: "Cannot close period: not all tasks are completed",
+            pendingTasks: tasks.filter(t => t.status !== "completed").length
+          });
+        }
+        
+        updates.closedAt = new Date();
+        updates.closedBy = req.session.userId;
+      }
+      
+      if (updates.status && !["open", "in_progress", "closed"].includes(updates.status)) {
+        return res.status(400).json({ message: "Invalid status value" });
+      }
+      
+      const cycle = await storage.updateCloseCycle(cycleId, updates);
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: updates.status === "closed" ? "close_period" : "update_close_cycle",
+        entityType: "close_cycle",
+        entityId: cycleId,
+        newValues: updates,
+      });
+
+      res.json(cycle);
+    } catch (error) {
+      console.error("Update close cycle error:", error);
+      res.status(500).json({ message: "Failed to update close cycle" });
+    }
+  });
+
   app.get("/api/close-tasks", isAuthenticated, async (req: Request, res: Response) => {
     const cycleId = req.query.cycleId ? parseInt(req.query.cycleId as string) : undefined;
     const tasks = await storage.getCloseTasks(cycleId);
     res.json(tasks);
+  });
+
+  app.patch("/api/close-tasks/:id", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const taskId = parseInt(req.params.id);
+      const updates = req.body;
+      
+      const validStatuses = ["pending", "in_progress", "completed", "blocked"];
+      if (updates.status && !validStatuses.includes(updates.status)) {
+        return res.status(400).json({ message: "Invalid status value" });
+      }
+      
+      if (updates.status === "completed") {
+        updates.completedAt = new Date();
+        updates.completedBy = req.session.userId;
+      }
+      
+      const task = await storage.updateCloseTask(taskId, updates);
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: updates.status === "completed" ? "complete_close_task" : "update_close_task",
+        entityType: "close_task",
+        entityId: taskId,
+        newValues: updates,
+      });
+
+      res.json(task);
+    } catch (error) {
+      console.error("Update close task error:", error);
+      res.status(500).json({ message: "Failed to update close task" });
+    }
+  });
+
+  app.get("/api/close-tasks/:id/evidence", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const taskId = parseInt(req.params.id);
+      const evidence = await storage.getCloseEvidence(taskId);
+      res.json(evidence);
+    } catch (error) {
+      console.error("Get evidence error:", error);
+      res.status(500).json({ message: "Failed to get evidence" });
+    }
+  });
+
+  app.post("/api/close-tasks/:id/evidence", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const taskId = parseInt(req.params.id);
+      const { documentId, description } = req.body;
+      
+      if (!description && !documentId) {
+        return res.status(400).json({ message: "Evidence must have a description or document reference" });
+      }
+      
+      const evidence = await storage.createCloseEvidence({
+        taskId,
+        documentId: documentId || null,
+        description: description || null,
+        uploadedBy: req.session.userId,
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "add_close_evidence",
+        entityType: "close_evidence",
+        entityId: evidence.id,
+        newValues: { taskId, description },
+      });
+
+      res.json(evidence);
+    } catch (error) {
+      console.error("Add evidence error:", error);
+      res.status(500).json({ message: "Failed to add evidence" });
+    }
+  });
+
+  app.get("/api/close-cycles/:id/readiness", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const cycleId = parseInt(req.params.id);
+      const cycle = await storage.getCloseCycleById(cycleId);
+      if (!cycle) {
+        return res.status(404).json({ message: "Cycle not found" });
+      }
+
+      const tasks = await storage.getCloseTasks(cycleId);
+      const total = tasks.length;
+      const completed = tasks.filter(t => t.status === "completed").length;
+      const blocked = tasks.filter(t => t.status === "blocked").length;
+      const inProgress = tasks.filter(t => t.status === "in_progress").length;
+      const pending = tasks.filter(t => t.status === "pending").length;
+      
+      const overdueTasks = tasks.filter(t => {
+        if (t.status === "completed") return false;
+        if (!t.dueDate) return false;
+        return new Date(t.dueDate) < new Date();
+      });
+
+      const blockers = tasks.filter(t => t.status === "blocked").map(t => ({
+        id: t.id,
+        name: t.name,
+        reason: "Task is blocked",
+      }));
+
+      const isReady = completed === total && total > 0;
+
+      res.json({
+        cycleId,
+        cycleName: cycle.name,
+        status: cycle.status,
+        progress: total > 0 ? Math.round((completed / total) * 100) : 0,
+        total,
+        completed,
+        inProgress,
+        pending,
+        blocked,
+        overdueTasks: overdueTasks.map(t => ({ id: t.id, name: t.name, dueDate: t.dueDate })),
+        blockers,
+        isReady,
+      });
+    } catch (error) {
+      console.error("Get readiness error:", error);
+      res.status(500).json({ message: "Failed to get readiness" });
+    }
   });
 
   // Approvals
