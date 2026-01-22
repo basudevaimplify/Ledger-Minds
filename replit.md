@@ -33,6 +33,8 @@ The platform offers a comprehensive suite of accounting features:
 -   **Master Data Management**: Includes modules for Chart of Accounts, Customers, Vendors, and Documents with AI classification.
 -   **Workflow Systems**: Robust approval workflows are integrated into Journals, Invoicing, and other critical processes. Period lock enforcement is a key aspect of the journal and period close systems.
 -   **Database Schema**: A comprehensive set of database models covers users, roles, core accounting entities (invoices, payments, journals), financial planning (budgets), reconciliation, compliance, and audit logs.
+-   **Budget Commentary**: Inline variance commentary editing with save/cancel, tracks timestamp and user for each update.
+-   **Audit Log**: Filtering by date range, action type, entity type; CSV export; detail viewing dialog with old/new value comparison.
 
 ## External Dependencies
 -   **OpenAI GPT-4o**: Utilized for AI capabilities via Replit AI Integrations.
