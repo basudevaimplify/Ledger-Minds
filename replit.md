@@ -103,6 +103,31 @@ UI Components:
 - LineItemsEditor: CRUD interface for invoice line items with auto-save
 - AR page tabs: Draft Invoices, Sent, Paid, AR Aging
 
+## Payments & Cash Tracking Module
+Payment statuses: pending → completed/voided
+
+Key features:
+- **Record Payments**: Create incoming (received) or outgoing (sent) payments with evidence fields
+- **Payment Evidence**: Capture reference/advice #, bank statement reference, and description
+- **Many-to-Many Allocation**: Allocate single payment to multiple invoices or vendor bills
+- **Over-allocation Prevention**: UI and server-side validation prevents allocating more than available
+- **Unallocated Payments**: Visual alerts for payments that need allocation
+- **Void Payments**: Mark payments as voided with audit trail
+
+API Endpoints:
+- GET /api/payments - List all payments
+- POST /api/payments - Record new payment
+- PATCH /api/payments/:id - Update payment (limited to status, reference, bankReference, description)
+- GET /api/payments/stats - Payment statistics
+- POST /api/payments/allocate - Allocate payment to invoices/bills
+- GET /api/payments/:id/allocations - Get allocations for a payment
+
+UI Components:
+- PaymentDialog: Form for recording new payments with evidence fields
+- PaymentAllocationDialog: Many-to-many allocation interface with validation
+- PaymentDetailsDialog: View payment details and allocation history
+- Payments page tabs: All Payments, Incoming, Outgoing
+
 ## Design System
 Following Modern Fintech Design principles (Ramp, Brex, Mercury inspired):
 - **Fonts**: Inter (UI), JetBrains Mono (numbers/codes)
