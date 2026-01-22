@@ -128,6 +128,41 @@ UI Components:
 - PaymentDetailsDialog: View payment details and allocation history
 - Payments page tabs: All Payments, Incoming, Outgoing
 
+## Bank Reconciliation Module
+Match statuses: unmatched → matched/exception
+
+Key features:
+- **CSV Import**: Import bank statements with flexible column mapping (date, amount/debit/credit, description, reference)
+- **Auto-Match Engine**: Intelligent matching algorithm with confidence scoring (50-100%)
+  - Exact match: Amount + reference match gives high confidence
+  - Fuzzy match: Close amounts with similar dates/references
+- **Manual Matching**: Select from suggested payments with confidence indicators
+- **Create Payment**: Generate payment record directly from unmatched bank transaction
+- **Exception Handling**: Mark transactions for manual review
+
+Match Confidence Thresholds:
+- 80%+: High confidence (green) - exact amount and reference match
+- 60-79%: Medium confidence (yellow) - close amount or date match
+- <60%: Low confidence (orange) - partial matches
+
+API Endpoints:
+- GET /api/bank-statements - List all bank statements
+- POST /api/bank-statements/import - Import CSV bank statement
+- GET /api/bank-transactions - List all bank transactions
+- GET /api/bank-transactions/:id/suggestions - Get match suggestions with confidence scores
+- POST /api/bank-transactions/:id/match - Match transaction to payment
+- POST /api/bank-transactions/:id/unmatch - Unmatch a transaction
+- POST /api/bank-transactions/:id/exception - Mark as exception
+- POST /api/bank-transactions/:id/create-payment - Create payment from transaction
+- POST /api/reconciliation/auto-match - Run auto-match algorithm
+- GET /api/reconciliation/stats - Get reconciliation statistics
+
+UI Components:
+- ImportStatementDialog: CSV file upload with preview and column mapping
+- MatchTransactionDialog: Show payment suggestions with confidence scores
+- Reconciliation page tabs: All, Needs Review, Matched, Exceptions
+- Stats dashboard: Match rate, matched/unmatched/exception counts
+
 ## Design System
 Following Modern Fintech Design principles (Ramp, Brex, Mercury inspired):
 - **Fonts**: Inter (UI), JetBrains Mono (numbers/codes)
