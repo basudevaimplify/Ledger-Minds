@@ -415,46 +415,69 @@ export async function registerRoutes(
     if (!allocations || !Array.isArray(allocations) || allocations.length === 0) {
       return res.status(400).json({ message: "Allocations array is required" });
     }
+
+    const requestedTotal = allocations.reduce((sum: number, a: { amount: string }) => sum + parseFloat(a.amount || "0"), 0);
     
     let payment;
-    let isNewPayment = false;
+    let availableAmount: number;
     
     if (paymentId) {
       payment = await storage.getPaymentById(paymentId);
       if (!payment) {
         return res.status(404).json({ message: "Payment not found" });
       }
+      const existingAllocations = await storage.getPaymentAllocations(paymentId);
+      const alreadyAllocated = existingAllocations.reduce((sum, a) => sum + parseFloat(a.amount), 0);
+      availableAmount = parseFloat(payment.amount) - alreadyAllocated;
+      
+      if (requestedTotal > availableAmount + 0.01) {
+        return res.status(400).json({ 
+          message: `Allocation total ($${requestedTotal.toFixed(2)}) exceeds available payment amount ($${availableAmount.toFixed(2)})` 
+        });
+      }
     } else {
       const { amount, paymentDate, paymentMethod, reference, vendorId } = req.body;
-      if (!amount || !paymentDate) {
-        return res.status(400).json({ message: "Payment amount and date are required" });
+      const paymentAmount = amount || requestedTotal.toFixed(2);
+      
+      if (!paymentDate) {
+        return res.status(400).json({ message: "Payment date is required" });
       }
+      
+      if (requestedTotal > parseFloat(paymentAmount) + 0.01) {
+        return res.status(400).json({ 
+          message: `Allocation total ($${requestedTotal.toFixed(2)}) exceeds payment amount ($${paymentAmount})` 
+        });
+      }
+      
       payment = await storage.createPayment({
         paymentNumber: `PAY-${Date.now().toString().slice(-8)}`,
         vendorId: vendorId || null,
         paymentDate: new Date(paymentDate),
-        amount: amount,
+        amount: paymentAmount,
         paymentType: "outgoing",
         paymentMethod: paymentMethod || "bank_transfer",
         reference: reference,
         status: "completed",
         createdBy: req.session.userId,
       });
-      isNewPayment = true;
+      availableAmount = parseFloat(paymentAmount);
     }
 
     const results = [];
     let totalAllocated = 0;
+    const errors: string[] = [];
 
     for (const alloc of allocations) {
       const { vendorBillId, amount: allocAmount } = alloc;
       
       const bill = await storage.getVendorBillById(vendorBillId);
       if (!bill) {
+        errors.push(`Bill ${vendorBillId} not found`);
         continue;
       }
       
       if (bill.status !== "posted" && bill.status !== "partially_paid") {
+        errors.push(`Bill ${bill.billNumber} is not eligible for payment (status: ${bill.status})`);
         continue;
       }
       
@@ -462,6 +485,11 @@ export async function registerRoutes(
       const currentPaid = parseFloat(bill.paidAmount || "0");
       const totalAmount = parseFloat(bill.totalAmount);
       const outstanding = totalAmount - currentPaid;
+      
+      if (allocAmountNum > outstanding + 0.01) {
+        errors.push(`Bill ${bill.billNumber}: allocation ($${allocAmountNum.toFixed(2)}) exceeds outstanding ($${outstanding.toFixed(2)})`);
+        continue;
+      }
       
       const effectiveAlloc = Math.min(allocAmountNum, outstanding);
       if (effectiveAlloc <= 0) continue;
@@ -491,7 +519,18 @@ export async function registerRoutes(
       newValues: { allocations: results, totalAllocated },
     });
 
-    res.json({ payment, allocations: results, totalAllocated: totalAllocated.toFixed(2) });
+    res.json({ 
+      payment, 
+      allocations: results, 
+      totalAllocated: totalAllocated.toFixed(2),
+      errors: errors.length > 0 ? errors : undefined 
+    });
+  });
+  
+  // Get allocations for a payment
+  app.get("/api/payments/:id/allocations", isAuthenticated, async (req: Request, res: Response) => {
+    const allocations = await storage.getPaymentAllocations(parseInt(req.params.id));
+    res.json(allocations);
   });
 
   // AP Aging Report

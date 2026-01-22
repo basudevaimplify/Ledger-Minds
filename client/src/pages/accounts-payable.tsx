@@ -26,7 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { VendorBill, Vendor } from "@shared/schema";
+import type { VendorBill, Vendor, Payment } from "@shared/schema";
 import { VendorBillDialog } from "@/components/vendor-bill-dialog";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -66,6 +66,8 @@ export default function AccountsPayable() {
   const [multiPayDate, setMultiPayDate] = useState(new Date().toISOString().split("T")[0]);
   const [multiPayMethod, setMultiPayMethod] = useState("bank_transfer");
   const [billAllocations, setBillAllocations] = useState<Record<number, string>>({});
+  const [useExistingPayment, setUseExistingPayment] = useState(false);
+  const [selectedPaymentId, setSelectedPaymentId] = useState<number | null>(null);
 
   const { data: bills = [], isLoading } = useQuery<VendorBill[]>({
     queryKey: ["/api/vendor-bills"],
@@ -86,6 +88,10 @@ export default function AccountsPayable() {
 
   const { data: aging } = useQuery<AgingData>({
     queryKey: ["/api/ap-aging"],
+  });
+
+  const { data: payments = [] } = useQuery<Payment[]>({
+    queryKey: ["/api/payments"],
   });
 
   const getVendorName = (vendorId: number) => {
@@ -217,12 +223,17 @@ export default function AccountsPayable() {
 
     const totalAllocated = allocations.reduce((sum, a) => sum + parseFloat(a.amount), 0);
     
-    multiPayMutation.mutate({
-      amount: totalAllocated.toFixed(2),
-      paymentDate: multiPayDate,
-      paymentMethod: multiPayMethod,
-      allocations,
-    });
+    const payload: any = { allocations };
+    
+    if (useExistingPayment && selectedPaymentId) {
+      payload.paymentId = selectedPaymentId;
+    } else {
+      payload.amount = totalAllocated.toFixed(2);
+      payload.paymentDate = multiPayDate;
+      payload.paymentMethod = multiPayMethod;
+    }
+    
+    multiPayMutation.mutate(payload);
   };
 
   const openMultiPayDialog = () => {
@@ -234,7 +245,13 @@ export default function AccountsPayable() {
     setSelectedBillIds(new Set());
     setBillAllocations({});
     setMultiPayDate(new Date().toISOString().split("T")[0]);
+    setUseExistingPayment(false);
+    setSelectedPaymentId(null);
     setMultiPayDialogOpen(true);
+  };
+
+  const getAvailablePayments = () => {
+    return payments.filter(p => p.paymentType === "outgoing" && p.status === "completed");
   };
 
   const toggleBillSelection = (billId: number, outstanding: number) => {
@@ -316,6 +333,10 @@ export default function AccountsPayable() {
           <Button variant="outline" data-testid="button-export-ap">
             <Download className="h-4 w-4 mr-2" />
             Export
+          </Button>
+          <Button variant="outline" onClick={openMultiPayDialog} data-testid="button-pay-multiple">
+            <CreditCard className="h-4 w-4 mr-2" />
+            Pay Multiple Bills
           </Button>
           <Button onClick={() => { setSelectedBill(null); setDialogOpen(true); }} data-testid="button-new-bill">
             <Plus className="h-4 w-4 mr-2" />
@@ -551,6 +572,151 @@ export default function AccountsPayable() {
             <Button onClick={handleRecordPayment} disabled={paymentMutation.isPending} data-testid="button-confirm-payment">
               {paymentMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
               Record Payment
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={multiPayDialogOpen} onOpenChange={setMultiPayDialogOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Pay Multiple Bills</DialogTitle>
+            <DialogDescription>
+              Select bills and allocate payment amounts
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label>Payment Source</Label>
+              <div className="flex gap-4">
+                <Button
+                  type="button"
+                  variant={!useExistingPayment ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => { setUseExistingPayment(false); setSelectedPaymentId(null); }}
+                  data-testid="button-new-payment"
+                >
+                  Create New Payment
+                </Button>
+                <Button
+                  type="button"
+                  variant={useExistingPayment ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setUseExistingPayment(true)}
+                  disabled={getAvailablePayments().length === 0}
+                  data-testid="button-existing-payment"
+                >
+                  Use Existing Payment
+                </Button>
+              </div>
+            </div>
+
+            {useExistingPayment ? (
+              <div className="space-y-2">
+                <Label>Select Payment</Label>
+                <Select 
+                  value={selectedPaymentId?.toString() || ""} 
+                  onValueChange={(val) => setSelectedPaymentId(parseInt(val))}
+                >
+                  <SelectTrigger data-testid="select-existing-payment">
+                    <SelectValue placeholder="Select a payment to allocate" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {getAvailablePayments().map((payment) => (
+                      <SelectItem key={payment.id} value={payment.id.toString()}>
+                        {payment.paymentNumber} - ${Number(payment.amount).toLocaleString()} ({new Date(payment.paymentDate).toLocaleDateString()})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="multi-pay-date">Payment Date</Label>
+                  <Input
+                    id="multi-pay-date"
+                    type="date"
+                    value={multiPayDate}
+                    onChange={(e) => setMultiPayDate(e.target.value)}
+                    data-testid="input-multi-pay-date"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="multi-pay-method">Payment Method</Label>
+                  <Select value={multiPayMethod} onValueChange={setMultiPayMethod}>
+                    <SelectTrigger data-testid="select-multi-pay-method">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                      <SelectItem value="check">Check</SelectItem>
+                      <SelectItem value="credit_card">Credit Card</SelectItem>
+                      <SelectItem value="cash">Cash</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <Label>Select Bills to Pay</Label>
+              <ScrollArea className="h-64 border rounded-md p-2">
+                {bills
+                  .filter(b => b.status === "posted" || b.status === "partially_paid")
+                  .map(bill => {
+                    const outstanding = Number(bill.totalAmount) - Number(bill.paidAmount || 0);
+                    return (
+                      <div key={bill.id} className="flex items-center gap-3 py-2 border-b last:border-0">
+                        <Checkbox
+                          checked={selectedBillIds.has(bill.id)}
+                          onCheckedChange={() => toggleBillSelection(bill.id, outstanding)}
+                          data-testid={`checkbox-bill-${bill.id}`}
+                        />
+                        <div className="flex-1">
+                          <div className="flex justify-between">
+                            <span className="font-medium">{bill.billNumber}</span>
+                            <span className="text-muted-foreground">{getVendorName(bill.vendorId)}</span>
+                          </div>
+                          <div className="flex justify-between text-sm text-muted-foreground">
+                            <span>Due: {new Date(bill.dueDate).toLocaleDateString()}</span>
+                            <span className="font-mono">Outstanding: ${outstanding.toLocaleString()}</span>
+                          </div>
+                        </div>
+                        {selectedBillIds.has(bill.id) && (
+                          <div className="w-32">
+                            <Input
+                              type="number"
+                              step="0.01"
+                              value={billAllocations[bill.id] || ""}
+                              onChange={(e) => setBillAllocations(prev => ({ ...prev, [bill.id]: e.target.value }))}
+                              placeholder="Amount"
+                              className="text-right font-mono"
+                              data-testid={`input-alloc-${bill.id}`}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </ScrollArea>
+            </div>
+            <div className="flex justify-between items-center pt-2 border-t">
+              <span className="text-muted-foreground">{selectedBillIds.size} bills selected</span>
+              <span className="font-semibold">Total: <span className="font-mono">${getTotalAllocated().toLocaleString()}</span></span>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setMultiPayDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button 
+              onClick={handleMultiPay} 
+              disabled={multiPayMutation.isPending || selectedBillIds.size === 0}
+              data-testid="button-confirm-multi-pay"
+            >
+              {multiPayMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Allocate Payment
             </Button>
           </DialogFooter>
         </DialogContent>
