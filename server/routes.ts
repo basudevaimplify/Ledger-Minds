@@ -1908,6 +1908,39 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
+  // Update budget commentary
+  app.patch("/api/budgets/:id/commentary", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const budgetId = parseInt(req.params.id);
+      const { varianceCommentary } = req.body;
+      
+      const existingBudget = await storage.getBudgetById(budgetId);
+      if (!existingBudget) {
+        return res.status(404).json({ message: "Budget not found" });
+      }
+      
+      const updated = await storage.updateBudget(budgetId, {
+        varianceCommentary,
+        commentaryUpdatedAt: new Date(),
+        commentaryUpdatedBy: req.session.userId,
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "update_budget_commentary",
+        entityType: "budget",
+        entityId: budgetId,
+        oldValues: { varianceCommentary: existingBudget.varianceCommentary },
+        newValues: { varianceCommentary },
+      });
+      
+      res.json(updated);
+    } catch (error) {
+      console.error("Error updating budget commentary:", error);
+      res.status(500).json({ message: "Failed to update commentary" });
+    }
+  });
+
   // Bank Transactions
   // ============================================
   // Bank Reconciliation
@@ -2855,8 +2888,88 @@ Keep it brief, professional, and courteous.`;
 
   // Audit Logs
   app.get("/api/audit-logs", isAuthenticated, async (req: Request, res: Response) => {
-    const logs = await storage.getAuditLogs();
+    const { startDate, endDate, action, entityType, userId } = req.query;
+    
+    let logs = await storage.getAuditLogs();
+    
+    // Apply filters
+    if (startDate) {
+      const start = new Date(startDate as string);
+      logs = logs.filter(log => new Date(log.createdAt) >= start);
+    }
+    if (endDate) {
+      const end = new Date(endDate as string);
+      end.setHours(23, 59, 59, 999);
+      logs = logs.filter(log => new Date(log.createdAt) <= end);
+    }
+    if (action && action !== "all") {
+      logs = logs.filter(log => log.action.includes(action as string));
+    }
+    if (entityType && entityType !== "all") {
+      logs = logs.filter(log => log.entityType === entityType);
+    }
+    if (userId) {
+      logs = logs.filter(log => log.userId === userId);
+    }
+    
     res.json(logs);
+  });
+
+  // Export audit logs as CSV
+  app.get("/api/audit-logs/export", isAuthenticated, async (req: Request, res: Response) => {
+    const { startDate, endDate, action, entityType, format = "csv" } = req.query;
+    
+    let logs = await storage.getAuditLogs();
+    
+    // Apply same filters
+    if (startDate) {
+      const start = new Date(startDate as string);
+      logs = logs.filter(log => new Date(log.createdAt) >= start);
+    }
+    if (endDate) {
+      const end = new Date(endDate as string);
+      end.setHours(23, 59, 59, 999);
+      logs = logs.filter(log => new Date(log.createdAt) <= end);
+    }
+    if (action && action !== "all") {
+      logs = logs.filter(log => log.action.includes(action as string));
+    }
+    if (entityType && entityType !== "all") {
+      logs = logs.filter(log => log.entityType === entityType);
+    }
+    
+    // Generate CSV
+    const headers = ["Timestamp", "User ID", "Action", "Entity Type", "Entity ID", "IP Address", "Old Values", "New Values"];
+    const rows = logs.map(log => [
+      new Date(log.createdAt).toISOString(),
+      log.userId || "",
+      log.action,
+      log.entityType,
+      log.entityId?.toString() || "",
+      log.ipAddress || "",
+      log.oldValues ? JSON.stringify(log.oldValues) : "",
+      log.newValues ? JSON.stringify(log.newValues) : "",
+    ]);
+    
+    const csvContent = [
+      headers.join(","),
+      ...rows.map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(","))
+    ].join("\n");
+    
+    res.setHeader("Content-Type", "text/csv");
+    res.setHeader("Content-Disposition", `attachment; filename="audit-logs-${new Date().toISOString().split("T")[0]}.csv"`);
+    res.send(csvContent);
+  });
+
+  // Get unique values for filter dropdowns
+  app.get("/api/audit-logs/filters", isAuthenticated, async (req: Request, res: Response) => {
+    const logs = await storage.getAuditLogs();
+    
+    const actions = Array.from(new Set(logs.map(log => log.action))).sort();
+    const entityTypes = Array.from(new Set(logs.map(log => log.entityType))).sort();
+    const users = Array.from(new Set(logs.map(log => log.userId).filter(Boolean))).sort();
+    
+    res.json({ actions, entityTypes, users });
   });
 
   // Documents
