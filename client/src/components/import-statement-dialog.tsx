@@ -10,11 +10,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { Loader2, Upload, FileText, AlertCircle } from "lucide-react";
+import { Loader2, Upload, FileText, AlertCircle, ClipboardPaste } from "lucide-react";
 
 interface ParsedTransaction {
   date: string;
@@ -37,15 +39,32 @@ export function ImportStatementDialog({ open, onOpenChange, onSuccess }: ImportS
   
   const [bankName, setBankName] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
+  const [csvText, setCsvText] = useState("");
   const [transactions, setTransactions] = useState<ParsedTransaction[]>([]);
   const [parseError, setParseError] = useState<string | null>(null);
 
   const resetForm = () => {
     setBankName("");
     setAccountNumber("");
+    setCsvText("");
     setTransactions([]);
     setParseError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const handleParseCsvText = () => {
+    setParseError(null);
+    try {
+      const parsed = parseCSV(csvText);
+      if (parsed.length === 0) {
+        setParseError("No valid transactions found in the pasted data");
+      } else {
+        setTransactions(parsed);
+      }
+    } catch (error) {
+      setParseError(error instanceof Error ? error.message : "Failed to parse CSV data");
+      setTransactions([]);
+    }
   };
 
   const parseCSV = (content: string): ParsedTransaction[] => {
@@ -203,28 +222,65 @@ export function ImportStatementDialog({ open, onOpenChange, onSuccess }: ImportS
             </div>
           </div>
 
-          <div className="border-2 border-dashed rounded-lg p-6 text-center">
-            <FileText className="h-10 w-10 mx-auto text-muted-foreground mb-2" />
-            <p className="text-sm text-muted-foreground mb-2">
-              Upload a CSV file with columns: Date, Description, Amount (or Debit/Credit)
-            </p>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".csv"
-              onChange={handleFileChange}
-              className="hidden"
-              data-testid="input-file-upload"
-            />
-            <Button
-              variant="outline"
-              onClick={() => fileInputRef.current?.click()}
-              data-testid="button-select-file"
-            >
-              <Upload className="h-4 w-4 mr-2" />
-              Select CSV File
-            </Button>
-          </div>
+          <Tabs defaultValue="paste" className="w-full">
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="paste" data-testid="tab-paste-csv">
+                <ClipboardPaste className="h-4 w-4 mr-2" />
+                Paste CSV
+              </TabsTrigger>
+              <TabsTrigger value="upload" data-testid="tab-upload-file">
+                <Upload className="h-4 w-4 mr-2" />
+                Upload File
+              </TabsTrigger>
+            </TabsList>
+            
+            <TabsContent value="paste" className="mt-4">
+              <div className="space-y-3">
+                <Label htmlFor="csvText">Paste CSV Data</Label>
+                <Textarea
+                  id="csvText"
+                  value={csvText}
+                  onChange={(e) => setCsvText(e.target.value)}
+                  placeholder="Date,Amount,Description,Reference&#10;2024-01-15,1500.00,Customer payment,REF001&#10;2024-01-16,-750.50,Vendor payment,REF002"
+                  className="min-h-32 font-mono text-sm"
+                  data-testid="textarea-csv-input"
+                />
+                <Button
+                  variant="outline"
+                  onClick={handleParseCsvText}
+                  disabled={!csvText.trim()}
+                  data-testid="button-parse-csv"
+                >
+                  Parse CSV
+                </Button>
+              </div>
+            </TabsContent>
+            
+            <TabsContent value="upload" className="mt-4">
+              <div className="border-2 border-dashed rounded-lg p-6 text-center">
+                <FileText className="h-10 w-10 mx-auto text-muted-foreground mb-2" />
+                <p className="text-sm text-muted-foreground mb-2">
+                  Upload a CSV file with columns: Date, Description, Amount (or Debit/Credit)
+                </p>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".csv"
+                  onChange={handleFileChange}
+                  className="hidden"
+                  data-testid="input-file-upload"
+                />
+                <Button
+                  variant="outline"
+                  onClick={() => fileInputRef.current?.click()}
+                  data-testid="button-select-file"
+                >
+                  <Upload className="h-4 w-4 mr-2" />
+                  Select CSV File
+                </Button>
+              </div>
+            </TabsContent>
+          </Tabs>
 
           {parseError && (
             <div className="bg-destructive/10 text-destructive p-3 rounded-md flex items-center gap-2">
