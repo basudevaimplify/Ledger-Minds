@@ -90,7 +90,7 @@ export function PaymentDialog({ open, onOpenChange, onSuccess }: PaymentDialogPr
         paymentMethod: values.paymentMethod,
         reference: values.reference || null,
         bankReference: values.bankReference || null,
-        description: values.description || null,
+        notes: values.description || null,
         status: "pending",
       };
       return apiRequest("POST", "/api/payments", payload);

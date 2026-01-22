@@ -1365,9 +1365,446 @@ Keep it brief, professional, and courteous.`;
   });
 
   // Bank Transactions
+  // ============================================
+  // Bank Reconciliation
+  // ============================================
+  
+  // Get bank statements
+  app.get("/api/bank-statements", isAuthenticated, async (req: Request, res: Response) => {
+    const statements = await storage.getBankStatements();
+    res.json(statements);
+  });
+
+  // Get bank transactions (optionally filtered by statement)
   app.get("/api/bank-transactions", isAuthenticated, async (req: Request, res: Response) => {
-    const transactions = await storage.getBankTransactions();
+    const statementId = req.query.statementId ? parseInt(req.query.statementId as string) : undefined;
+    const transactions = await storage.getBankTransactions(statementId);
     res.json(transactions);
+  });
+
+  // Get reconciliation stats
+  app.get("/api/reconciliation/stats", isAuthenticated, async (req: Request, res: Response) => {
+    const transactions = await storage.getBankTransactions();
+    const matched = transactions.filter(t => t.matchStatus === "matched").length;
+    const unmatched = transactions.filter(t => t.matchStatus === "unmatched").length;
+    const exceptions = transactions.filter(t => t.matchStatus === "exception").length;
+    const total = transactions.length;
+    
+    res.json({
+      matched,
+      unmatched,
+      exceptions,
+      total,
+      matchRate: total > 0 ? Math.round((matched / total) * 100) : 0,
+    });
+  });
+
+  // Import bank statement from CSV
+  app.post("/api/bank-statements/import", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const { bankName, accountNumber, statementDate, transactions } = req.body;
+      
+      if (!transactions || !Array.isArray(transactions) || transactions.length === 0) {
+        return res.status(400).json({ message: "No transactions provided" });
+      }
+
+      // Create bank statement
+      const statement = await storage.createBankStatement({
+        bankName: bankName || "Unknown Bank",
+        accountNumber: accountNumber || null,
+        statementDate: new Date(statementDate || Date.now()),
+        openingBalance: null,
+        closingBalance: null,
+        status: "imported",
+      });
+
+      // Create bank transactions
+      const bankTxns = transactions.map((tx: { date: string; description: string; reference?: string; amount: string; type: string }) => ({
+        statementId: statement.id,
+        transactionDate: new Date(tx.date),
+        description: tx.description || "",
+        reference: tx.reference || null,
+        amount: tx.amount,
+        type: tx.type || (parseFloat(tx.amount) >= 0 ? "credit" : "debit"),
+        matchStatus: "unmatched",
+      }));
+
+      const createdTxns = await storage.createBankTransactions(bankTxns);
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "import_bank_statement",
+        entityType: "bank_statement",
+        entityId: statement.id,
+        newValues: { transactionCount: createdTxns.length },
+      });
+
+      res.json({ statement, transactions: createdTxns });
+    } catch (error) {
+      console.error("Import error:", error);
+      res.status(500).json({ message: "Failed to import bank statement" });
+    }
+  });
+
+  // Auto-match transactions
+  app.post("/api/reconciliation/auto-match", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const unmatched = await storage.getUnmatchedBankTransactions();
+      const payments = await storage.getPayments();
+      
+      const matches: Array<{ transactionId: number; paymentId: number; confidence: number; matchType: string }> = [];
+      
+      for (const tx of unmatched) {
+        const txAmount = Math.abs(parseFloat(tx.amount));
+        const txDate = new Date(tx.transactionDate);
+        
+        for (const payment of payments) {
+          const paymentAmount = parseFloat(payment.amount);
+          const paymentDate = new Date(payment.paymentDate);
+          const dateDiff = Math.abs(txDate.getTime() - paymentDate.getTime()) / (1000 * 60 * 60 * 24);
+          
+          let confidence = 0;
+          let matchType = "";
+          
+          // Exact amount match
+          if (Math.abs(txAmount - paymentAmount) < 0.01) {
+            confidence += 50;
+            matchType = "exact_amount";
+            
+            // Date within 3 days
+            if (dateDiff <= 3) {
+              confidence += 30;
+              matchType = "exact_amount_close_date";
+            }
+            
+            // Reference match (fuzzy)
+            if (tx.reference && payment.reference && 
+                tx.reference.toLowerCase().includes(payment.reference.toLowerCase())) {
+              confidence += 20;
+              matchType = "exact_match";
+            }
+          }
+          
+          if (confidence >= 50) {
+            matches.push({
+              transactionId: tx.id,
+              paymentId: payment.id,
+              confidence,
+              matchType,
+            });
+          }
+        }
+      }
+      
+      // Sort by confidence and take best match for each transaction
+      const bestMatches = matches
+        .sort((a, b) => b.confidence - a.confidence)
+        .filter((match, index, self) => 
+          self.findIndex(m => m.transactionId === match.transactionId) === index
+        );
+      
+      res.json({ suggestions: bestMatches, total: unmatched.length });
+    } catch (error) {
+      console.error("Auto-match error:", error);
+      res.status(500).json({ message: "Failed to auto-match transactions" });
+    }
+  });
+
+  // Get match suggestions for a specific transaction
+  app.get("/api/bank-transactions/:id/suggestions", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const transaction = await storage.getBankTransactionById(parseInt(req.params.id));
+      if (!transaction) {
+        return res.status(404).json({ message: "Transaction not found" });
+      }
+
+      const txAmount = Math.abs(parseFloat(transaction.amount));
+      const txDate = new Date(transaction.transactionDate);
+      const isCredit = transaction.type === "credit";
+
+      // Get payments of matching type
+      const payments = await storage.getPayments();
+      const matchingPayments = payments.filter(p => 
+        (isCredit && p.paymentType === "incoming") || (!isCredit && p.paymentType === "outgoing")
+      );
+
+      // Get invoices (for incoming/credit transactions)
+      const invoices = isCredit ? await storage.getInvoices() : [];
+      const unpaidInvoices = invoices.filter(inv => 
+        inv.status === "sent" || inv.status === "partially_paid" || inv.status === "overdue"
+      );
+
+      // Get vendor bills (for outgoing/debit transactions)
+      const bills = !isCredit ? await storage.getVendorBills() : [];
+      const unpaidBills = bills.filter(bill => 
+        bill.status === "posted" || bill.status === "partially_paid"
+      );
+
+      const suggestions: Array<{
+        type: "payment" | "invoice" | "vendor_bill";
+        id: number;
+        reference: string;
+        amount: string;
+        date: Date;
+        confidence: number;
+        matchType: string;
+      }> = [];
+
+      // Score payments
+      for (const payment of matchingPayments) {
+        const paymentAmount = parseFloat(payment.amount);
+        const paymentDate = new Date(payment.paymentDate);
+        const dateDiff = Math.abs(txDate.getTime() - paymentDate.getTime()) / (1000 * 60 * 60 * 24);
+        
+        let confidence = 0;
+        let matchType = "";
+
+        if (Math.abs(txAmount - paymentAmount) < 0.01) {
+          confidence += 50;
+          matchType = "exact_amount";
+          if (dateDiff <= 3) { confidence += 30; matchType = "exact_amount_close_date"; }
+          if (dateDiff <= 1) { confidence += 10; matchType = "exact_match"; }
+        } else if (Math.abs(txAmount - paymentAmount) / paymentAmount < 0.05) {
+          confidence += 30;
+          matchType = "close_amount";
+        }
+
+        if (transaction.reference && payment.reference && 
+            transaction.reference.toLowerCase().includes(payment.reference.toLowerCase())) {
+          confidence += 15;
+        }
+
+        if (confidence >= 30) {
+          suggestions.push({
+            type: "payment",
+            id: payment.id,
+            reference: payment.paymentNumber,
+            amount: payment.amount,
+            date: paymentDate,
+            confidence,
+            matchType,
+          });
+        }
+      }
+
+      // Score invoices (for credit transactions)
+      for (const invoice of unpaidInvoices) {
+        const invoiceAmount = parseFloat(invoice.totalAmount) - parseFloat(invoice.paidAmount || "0");
+        const invoiceDate = new Date(invoice.invoiceDate);
+        const dateDiff = Math.abs(txDate.getTime() - invoiceDate.getTime()) / (1000 * 60 * 60 * 24);
+        
+        let confidence = 0;
+        let matchType = "";
+
+        if (Math.abs(txAmount - invoiceAmount) < 0.01) {
+          confidence += 50;
+          matchType = "exact_amount";
+          if (dateDiff <= 30) { confidence += 20; }
+        } else if (txAmount >= invoiceAmount && txAmount < invoiceAmount * 1.1) {
+          confidence += 30;
+          matchType = "close_amount";
+        }
+
+        if (confidence >= 30) {
+          suggestions.push({
+            type: "invoice",
+            id: invoice.id,
+            reference: invoice.invoiceNumber,
+            amount: invoice.totalAmount,
+            date: invoiceDate,
+            confidence,
+            matchType,
+          });
+        }
+      }
+
+      // Score vendor bills (for debit transactions)
+      for (const bill of unpaidBills) {
+        const billAmount = parseFloat(bill.totalAmount) - parseFloat(bill.paidAmount || "0");
+        const billDate = new Date(bill.billDate);
+        const dateDiff = Math.abs(txDate.getTime() - billDate.getTime()) / (1000 * 60 * 60 * 24);
+        
+        let confidence = 0;
+        let matchType = "";
+
+        if (Math.abs(txAmount - billAmount) < 0.01) {
+          confidence += 50;
+          matchType = "exact_amount";
+          if (dateDiff <= 30) { confidence += 20; }
+        } else if (txAmount >= billAmount && txAmount < billAmount * 1.1) {
+          confidence += 30;
+          matchType = "close_amount";
+        }
+
+        if (confidence >= 30) {
+          suggestions.push({
+            type: "vendor_bill",
+            id: bill.id,
+            reference: bill.billNumber,
+            amount: bill.totalAmount,
+            date: billDate,
+            confidence,
+            matchType,
+          });
+        }
+      }
+
+      // Sort by confidence
+      suggestions.sort((a, b) => b.confidence - a.confidence);
+
+      res.json({ transaction, suggestions: suggestions.slice(0, 10) });
+    } catch (error) {
+      console.error("Suggestions error:", error);
+      res.status(500).json({ message: "Failed to get match suggestions" });
+    }
+  });
+
+  // Match a transaction to a payment
+  app.post("/api/bank-transactions/:id/match", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const transactionId = parseInt(req.params.id);
+      const { paymentId } = req.body;
+
+      const transaction = await storage.getBankTransactionById(transactionId);
+      if (!transaction) {
+        return res.status(404).json({ message: "Transaction not found" });
+      }
+
+      const payment = await storage.getPaymentById(paymentId);
+      if (!payment) {
+        return res.status(404).json({ message: "Payment not found" });
+      }
+
+      // Update transaction with match
+      const updated = await storage.updateBankTransaction(transactionId, {
+        matchStatus: "matched",
+        matchedPaymentId: paymentId,
+      });
+
+      // Update payment with bank reference
+      await storage.updatePayment(paymentId, {
+        bankReference: transaction.reference || `TXN-${transactionId}`,
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "match_transaction",
+        entityType: "bank_transaction",
+        entityId: transactionId,
+        newValues: { matchedPaymentId: paymentId },
+      });
+
+      res.json(updated);
+    } catch (error) {
+      console.error("Match error:", error);
+      res.status(500).json({ message: "Failed to match transaction" });
+    }
+  });
+
+  // Mark transaction as exception
+  app.post("/api/bank-transactions/:id/exception", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const transactionId = parseInt(req.params.id);
+      const { reason } = req.body;
+
+      const transaction = await storage.getBankTransactionById(transactionId);
+      if (!transaction) {
+        return res.status(404).json({ message: "Transaction not found" });
+      }
+
+      const updated = await storage.updateBankTransaction(transactionId, {
+        matchStatus: "exception",
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "mark_exception",
+        entityType: "bank_transaction",
+        entityId: transactionId,
+        newValues: { reason: reason || "Marked as exception" },
+      });
+
+      res.json(updated);
+    } catch (error) {
+      console.error("Exception error:", error);
+      res.status(500).json({ message: "Failed to mark exception" });
+    }
+  });
+
+  // Create payment from unmatched bank transaction
+  app.post("/api/bank-transactions/:id/create-payment", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const transactionId = parseInt(req.params.id);
+      const transaction = await storage.getBankTransactionById(transactionId);
+      if (!transaction) {
+        return res.status(404).json({ message: "Transaction not found" });
+      }
+
+      if (transaction.matchStatus !== "unmatched") {
+        return res.status(400).json({ message: "Transaction is already matched or marked as exception" });
+      }
+
+      // Create a draft payment from the bank transaction
+      const payment = await storage.createPayment({
+        paymentNumber: `PAY-${Date.now().toString().slice(-8)}`,
+        paymentType: transaction.type === "credit" ? "incoming" : "outgoing",
+        paymentDate: new Date(transaction.transactionDate),
+        amount: Math.abs(parseFloat(transaction.amount)).toFixed(2),
+        paymentMethod: "bank_transfer",
+        reference: transaction.reference || null,
+        bankReference: `TXN-${transactionId}`,
+        notes: transaction.description || "Created from bank transaction",
+        status: "pending",
+        createdBy: req.session.userId,
+      });
+
+      // Match the transaction to the new payment
+      await storage.updateBankTransaction(transactionId, {
+        matchStatus: "matched",
+        matchedPaymentId: payment.id,
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_payment_from_transaction",
+        entityType: "bank_transaction",
+        entityId: transactionId,
+        newValues: { paymentId: payment.id },
+      });
+
+      res.json({ payment, transaction: await storage.getBankTransactionById(transactionId) });
+    } catch (error) {
+      console.error("Create payment error:", error);
+      res.status(500).json({ message: "Failed to create payment" });
+    }
+  });
+
+  // Unmatch a transaction
+  app.post("/api/bank-transactions/:id/unmatch", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const transactionId = parseInt(req.params.id);
+      const transaction = await storage.getBankTransactionById(transactionId);
+      if (!transaction) {
+        return res.status(404).json({ message: "Transaction not found" });
+      }
+
+      const updated = await storage.updateBankTransaction(transactionId, {
+        matchStatus: "unmatched",
+        matchedPaymentId: null,
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "unmatch_transaction",
+        entityType: "bank_transaction",
+        entityId: transactionId,
+      });
+
+      res.json(updated);
+    } catch (error) {
+      console.error("Unmatch error:", error);
+      res.status(500).json({ message: "Failed to unmatch transaction" });
+    }
   });
 
   // Close Cycles

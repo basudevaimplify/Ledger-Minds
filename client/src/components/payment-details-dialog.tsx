@@ -80,8 +80,8 @@ export function PaymentDetailsDialog({ open, onOpenChange, payment }: PaymentDet
               <p className="font-medium" data-testid="text-bank-reference">{payment.bankReference || "-"}</p>
             </div>
             <div>
-              <p className="text-sm text-muted-foreground">Description</p>
-              <p className="font-medium" data-testid="text-payment-description">{payment.description || "-"}</p>
+              <p className="text-sm text-muted-foreground">Notes</p>
+              <p className="font-medium" data-testid="text-payment-notes">{payment.notes || "-"}</p>
             </div>
           </div>
 

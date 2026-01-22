@@ -52,6 +52,8 @@ import {
   type InsertLedgerBalance,
   type Budget,
   type InsertBudget,
+  type BankStatement,
+  type InsertBankStatement,
   type BankTransaction,
   type InsertBankTransaction,
   type CloseCycle,
@@ -154,8 +156,19 @@ export interface IStorage {
   createBudget(budget: InsertBudget): Promise<Budget>;
   updateBudget(id: number, budget: Partial<InsertBudget>): Promise<Budget>;
   
+  // Bank Statements
+  getBankStatements(): Promise<BankStatement[]>;
+  getBankStatementById(id: number): Promise<BankStatement | undefined>;
+  createBankStatement(statement: InsertBankStatement): Promise<BankStatement>;
+  updateBankStatement(id: number, data: Partial<InsertBankStatement>): Promise<BankStatement>;
+  
   // Bank Transactions
-  getBankTransactions(): Promise<BankTransaction[]>;
+  getBankTransactions(statementId?: number): Promise<BankTransaction[]>;
+  getBankTransactionById(id: number): Promise<BankTransaction | undefined>;
+  createBankTransaction(transaction: InsertBankTransaction): Promise<BankTransaction>;
+  createBankTransactions(transactions: InsertBankTransaction[]): Promise<BankTransaction[]>;
+  updateBankTransaction(id: number, data: Partial<InsertBankTransaction>): Promise<BankTransaction>;
+  getUnmatchedBankTransactions(): Promise<BankTransaction[]>;
   
   // Close Cycles
   getCloseCycles(): Promise<CloseCycle[]>;
@@ -554,8 +567,60 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Bank Transactions
-  async getBankTransactions(): Promise<BankTransaction[]> {
+  // Bank Statements
+  async getBankStatements(): Promise<BankStatement[]> {
+    return db.select().from(bankStatements).orderBy(desc(bankStatements.statementDate));
+  }
+
+  async getBankStatementById(id: number): Promise<BankStatement | undefined> {
+    const [statement] = await db.select().from(bankStatements).where(eq(bankStatements.id, id));
+    return statement;
+  }
+
+  async createBankStatement(statement: InsertBankStatement): Promise<BankStatement> {
+    const [created] = await db.insert(bankStatements).values(statement).returning();
+    return created;
+  }
+
+  async updateBankStatement(id: number, data: Partial<InsertBankStatement>): Promise<BankStatement> {
+    const [updated] = await db.update(bankStatements).set(data).where(eq(bankStatements.id, id)).returning();
+    return updated;
+  }
+
+  // Bank Transactions
+  async getBankTransactions(statementId?: number): Promise<BankTransaction[]> {
+    if (statementId) {
+      return db.select().from(bankTransactions)
+        .where(eq(bankTransactions.statementId, statementId))
+        .orderBy(desc(bankTransactions.transactionDate));
+    }
     return db.select().from(bankTransactions).orderBy(desc(bankTransactions.transactionDate));
+  }
+
+  async getBankTransactionById(id: number): Promise<BankTransaction | undefined> {
+    const [transaction] = await db.select().from(bankTransactions).where(eq(bankTransactions.id, id));
+    return transaction;
+  }
+
+  async createBankTransaction(transaction: InsertBankTransaction): Promise<BankTransaction> {
+    const [created] = await db.insert(bankTransactions).values(transaction).returning();
+    return created;
+  }
+
+  async createBankTransactions(transactions: InsertBankTransaction[]): Promise<BankTransaction[]> {
+    if (transactions.length === 0) return [];
+    return db.insert(bankTransactions).values(transactions).returning();
+  }
+
+  async updateBankTransaction(id: number, data: Partial<InsertBankTransaction>): Promise<BankTransaction> {
+    const [updated] = await db.update(bankTransactions).set(data).where(eq(bankTransactions.id, id)).returning();
+    return updated;
+  }
+
+  async getUnmatchedBankTransactions(): Promise<BankTransaction[]> {
+    return db.select().from(bankTransactions)
+      .where(eq(bankTransactions.matchStatus, "unmatched"))
+      .orderBy(desc(bankTransactions.transactionDate));
   }
 
   // Close Cycles
