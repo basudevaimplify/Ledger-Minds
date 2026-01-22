@@ -44,3 +44,45 @@ The platform offers a comprehensive suite of accounting features:
 -   **Tailwind CSS**: Utility-first CSS framework.
 -   **shadcn/ui**: UI component library.
 -   **exceljs**: Library for generating Excel files (used in financial statement exports).
+
+## AI Chat-First Module
+The central hub for natural-language finance operations with guided conversational forms.
+
+**Capabilities:**
+- **Invoice Actions**: create_invoice, update_invoice_status, send_invoice, void_invoice
+- **Vendor Bill Actions**: create_bill, approve_bill, reject_bill
+- **Payment Actions**: record_payment, allocate_payment, void_payment
+- **Journal Actions**: create_journal, post_journal, reverse_journal
+- **Approval Actions**: approve_request, reject_request, delegate_request
+- **Reconciliation Actions**: get_reconciliation_status, approve_match, mark_exception, create_payment_from_transaction
+- **Period Close Actions**: get_close_status, update_task_status, add_task_evidence
+- **Statement Actions**: generate_statement, create_statement_version, publish_statement
+- **Budget Actions**: get_budget_variance, update_budget
+
+**Key Features:**
+- **Guided Conversational Forms**: AI asks for missing fields one at a time, not all at once
+- **Quick Replies**: Numbered option buttons for common follow-up actions
+- **Provenance Tracking**: Cites source documents, ledger entries, and data sources for transparency
+- **Confirm-Before-Write**: All actions require explicit user confirmation via ConfirmActionDialog
+- **Streaming Responses**: Real-time AI response streaming with action parsing
+
+**Response Format:**
+- `[ACTION:{"type":"action_type","data":{...},"description":"..."}]` - Executable actions
+- `[QUICK_REPLIES:["Option 1", "Option 2"]]` - Suggested follow-up actions
+- `[PROVENANCE:["Source 1", "Source 2"]]` - Data source citations
+
+**API Endpoints:**
+- GET /api/finance-chat - Get chat history
+- POST /api/finance-chat - Send message (streaming response)
+- POST /api/finance-chat/execute - Execute confirmed action
+
+**UI Components:**
+- FinanceChat: Main chat interface with streaming, quick start suggestions
+- ConfirmActionDialog: Action confirmation with data preview and audit warning
+- Quick reply buttons: Numbered options for follow-up actions
+- Provenance badges: Source citations for transparency
+
+## Running the Project
+- The app runs on port 5000 via `npm run dev`
+- Database schema pushed via `npm run db:push`
+- Frontend at root, API at `/api/*`

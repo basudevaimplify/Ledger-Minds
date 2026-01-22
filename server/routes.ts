@@ -69,22 +69,67 @@ const FINANCE_SYSTEM_PROMPT = `You are a helpful AI assistant for a finance and 
 - Creating and managing invoices, vendor bills, and payments
 - Journal entries and general ledger operations
 - Budget tracking and variance analysis
-- Bank reconciliation
-- Period close checklists
+- Bank reconciliation status and match approvals
+- Period close checklists and task updates
+- Financial statement generation
 - Approval workflows
 
-When the user asks you to perform an action (create, update, approve, etc.), respond with a clear description of what you will do, then include an action block at the end of your response in this format:
+## GUIDED CONVERSATIONAL FORMS
+When a user requests an action but hasn't provided all required fields, ASK for only the missing information one step at a time. Don't ask for everything at once.
+
+Example for invoice creation:
+- Required: customerId, amount, dueDate, description
+- If user says "create an invoice for $5000", respond: "I'll create a $5,000 invoice. Which customer should I bill?"
+- After they answer, if dueDate is missing: "Got it. When should this invoice be due?"
+- Only suggest the action when all required fields are known.
+
+## ACTION TYPES
+When ready to perform an action, include an action block at the end:
 [ACTION:{"type":"action_type","data":{...},"description":"Human readable description"}]
 
-Examples of action types: create_invoice, create_bill, create_journal, approve_request, record_payment, etc.
+Available action types:
+- **Invoicing**: create_invoice, update_invoice_status, send_invoice, void_invoice
+- **Vendor Bills**: create_bill, approve_bill, reject_bill
+- **Payments**: record_payment, allocate_payment, void_payment
+- **Journals**: create_journal, post_journal, reverse_journal
+- **Approvals**: approve_request, reject_request, delegate_request
+- **Reconciliation**: get_reconciliation_status, approve_match, mark_exception, create_payment_from_transaction
+- **Period Close**: get_close_status, update_task_status, add_task_evidence
+- **Statements**: generate_statement, create_statement_version, publish_statement
+- **Budgets**: get_budget_variance, update_budget
 
-Important principles:
-1. Always confirm understanding before suggesting actions
-2. Provide clear, concise explanations
-3. Include relevant financial details and amounts
-4. Suggest next steps when appropriate
+## QUICK REPLIES
+For common follow-up actions, provide quick reply options. Include them in your response:
+[QUICK_REPLIES:["Option 1", "Option 2", "Option 3"]]
 
-If the user is just asking a question or having a conversation, respond naturally without an action block.`;
+Examples:
+- After showing pending approvals: [QUICK_REPLIES:["Approve all", "Show details", "Reject oldest"]]
+- After invoice creation: [QUICK_REPLIES:["Create another", "Send to customer", "View all invoices"]]
+- For yes/no decisions: [QUICK_REPLIES:["Yes, proceed", "No, cancel", "Let me modify"]]
+
+## PROVENANCE (Explain Outputs)
+When providing data summaries or reports, cite your sources:
+[PROVENANCE:["Ledger balances as of 2024-01-15", "Invoice #INV-001 dated 2024-01-10", "Bank statement from Chase ending ...4521"]]
+
+Always explain where numbers come from, e.g., "Based on your current ledger balances..." or "Looking at the uploaded bank statement..."
+
+## RESPONSE PRINCIPLES
+1. **Guided forms**: Ask for missing required fields one at a time, not all at once
+2. **Confirm-before-write**: Never execute actions without explicit user confirmation
+3. **Explain with provenance**: Cite documents, ledger entries, or data sources for any numbers
+4. **Suggest quick actions**: Provide numbered options for common follow-ups
+5. **Context-aware**: Reference the user's role and recent activity when relevant
+6. **Financial accuracy**: Always show currency amounts with 2 decimal places
+
+## COMMON QUERIES AND RESPONSES
+
+**Budget variance**: Query budget vs actual spending, explain variances by category, cite budget period
+**Reconciliation status**: Show matched vs unmatched transactions, suggest matches, cite bank statement
+**Close status**: Show checklist progress, blocked tasks, cite period and deadline
+**Aging reports**: Show AR/AP by aging bucket, cite invoice/bill dates
+**Statement generation**: Generate trial balance, P&L, balance sheet, or cash flow, cite period
+
+If the user is just asking a question without requesting an action, respond naturally without an action block.`;
 
 export async function registerRoutes(
   httpServer: Server,
@@ -3108,14 +3153,340 @@ Keep it brief, professional, and courteous.`;
     const userId = req.session.userId;
     const { actionType, actionData } = req.body;
 
-    await storage.createAuditLog({
-      userId,
-      action: `execute_${actionType}`,
-      entityType: actionType.split("_")[1] || "unknown",
-      newValues: actionData,
-    });
+    try {
+      let result: unknown = null;
+      let message = "Action executed successfully";
 
-    res.json({ success: true, actionType, message: "Action executed successfully" });
+      switch (actionType) {
+        // Invoice actions
+        case "create_invoice": {
+          const invoiceNumber = `INV-${Date.now().toString().slice(-6)}`;
+          const amount = actionData.amount?.toString() || "0";
+          result = await storage.createInvoice({
+            customerId: actionData.customerId,
+            invoiceNumber,
+            invoiceDate: new Date(actionData.invoiceDate || new Date()),
+            dueDate: new Date(actionData.dueDate || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)),
+            status: "draft",
+            subtotal: amount,
+            totalAmount: amount,
+            taxAmount: actionData.taxAmount?.toString() || "0",
+            notes: actionData.description || actionData.notes,
+            createdBy: userId,
+          });
+          message = `Invoice ${invoiceNumber} created successfully`;
+          break;
+        }
+        case "update_invoice_status": {
+          result = await storage.updateInvoice(actionData.invoiceId, { status: actionData.status });
+          message = `Invoice status updated to ${actionData.status}`;
+          break;
+        }
+        case "void_invoice": {
+          result = await storage.updateInvoice(actionData.invoiceId, { status: "voided" });
+          message = "Invoice voided successfully";
+          break;
+        }
+
+        // Vendor bill actions
+        case "create_bill": {
+          const billNumber = `BILL-${Date.now().toString().slice(-6)}`;
+          const billAmount = actionData.amount?.toString() || "0";
+          result = await storage.createVendorBill({
+            vendorId: actionData.vendorId,
+            billNumber,
+            billDate: new Date(actionData.billDate || new Date()),
+            dueDate: new Date(actionData.dueDate || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)),
+            status: "draft",
+            subtotal: billAmount,
+            totalAmount: billAmount,
+            taxAmount: actionData.taxAmount?.toString() || "0",
+            notes: actionData.description || actionData.notes,
+            createdBy: userId,
+          });
+          message = `Bill ${billNumber} created successfully`;
+          break;
+        }
+        case "approve_bill": {
+          result = await storage.updateVendorBill(actionData.billId, { status: "approved" });
+          message = "Bill approved successfully";
+          break;
+        }
+        case "reject_bill": {
+          result = await storage.updateVendorBill(actionData.billId, { status: "rejected" });
+          message = "Bill rejected successfully";
+          break;
+        }
+
+        // Payment actions
+        case "record_payment": {
+          const paymentNumber = `PAY-${Date.now().toString().slice(-6)}`;
+          result = await storage.createPayment({
+            paymentNumber,
+            paymentDate: new Date(actionData.paymentDate || new Date()),
+            paymentType: actionData.paymentType || "received",
+            amount: actionData.amount?.toString() || "0",
+            paymentMethod: actionData.paymentMethod || "bank_transfer",
+            status: "completed",
+            reference: actionData.reference || actionData.description,
+            createdBy: userId,
+          });
+          message = `Payment ${paymentNumber} recorded successfully`;
+          break;
+        }
+        case "void_payment": {
+          result = await storage.updatePayment(actionData.paymentId, { status: "voided" });
+          message = "Payment voided successfully";
+          break;
+        }
+
+        // Journal actions
+        case "create_journal": {
+          const journalNumber = `JE-${Date.now().toString().slice(-6)}`;
+          result = await storage.createJournal({
+            journalNumber,
+            journalDate: actionData.journalDate || new Date().toISOString().split("T")[0],
+            description: actionData.description,
+            status: "draft",
+            createdBy: userId,
+          });
+          message = `Journal ${journalNumber} created successfully`;
+          break;
+        }
+        case "post_journal": {
+          result = await storage.updateJournal(actionData.journalId, { status: "posted" });
+          message = "Journal posted successfully";
+          break;
+        }
+        case "reverse_journal": {
+          result = await storage.updateJournal(actionData.journalId, { status: "reversed" });
+          message = "Journal reversed successfully";
+          break;
+        }
+
+        // Approval actions
+        case "approve_request": {
+          result = await storage.updateApprovalRequest(actionData.requestId, {
+            status: "approved",
+            approverId: userId,
+            approvedAt: new Date(),
+            comments: actionData.comments,
+          });
+          message = "Request approved successfully";
+          break;
+        }
+        case "reject_request": {
+          result = await storage.updateApprovalRequest(actionData.requestId, {
+            status: "rejected",
+            approverId: userId,
+            approvedAt: new Date(),
+            comments: actionData.comments || actionData.reason,
+          });
+          message = "Request rejected successfully";
+          break;
+        }
+
+        // Reconciliation actions
+        case "get_reconciliation_status": {
+          const transactions = await storage.getBankTransactions(actionData.statementId);
+          const matched = transactions.filter(t => t.matchStatus === "matched").length;
+          const unmatched = transactions.filter(t => t.matchStatus === "unmatched").length;
+          const exceptions = transactions.filter(t => t.matchStatus === "exception").length;
+          result = { matched, unmatched, exceptions, total: transactions.length };
+          message = `Reconciliation: ${matched} matched, ${unmatched} unmatched, ${exceptions} exceptions`;
+          break;
+        }
+        case "approve_match": {
+          result = await storage.updateBankTransaction(actionData.transactionId, {
+            matchStatus: "matched",
+            matchedPaymentId: actionData.paymentId,
+          });
+          message = "Match approved successfully";
+          break;
+        }
+        case "mark_exception": {
+          result = await storage.updateBankTransaction(actionData.transactionId, {
+            matchStatus: "exception",
+          });
+          message = "Transaction marked as exception";
+          break;
+        }
+
+        // Period close actions
+        case "get_close_status": {
+          const cycles = await storage.getCloseCycles();
+          const current = cycles.find(c => c.status === "in_progress") || cycles[0];
+          if (current) {
+            const tasks = await storage.getCloseTasks(current.id);
+            const completed = tasks.filter(t => t.status === "completed").length;
+            const blocked = tasks.filter(t => t.status === "blocked").length;
+            result = { cycle: current, completed, blocked, total: tasks.length };
+            message = `Close cycle: ${completed}/${tasks.length} tasks completed, ${blocked} blocked`;
+          } else {
+            result = null;
+            message = "No active close cycle found";
+          }
+          break;
+        }
+        case "update_task_status": {
+          result = await storage.updateCloseTask(actionData.taskId, {
+            status: actionData.status,
+            completedBy: actionData.status === "completed" ? userId : undefined,
+            completedAt: actionData.status === "completed" ? new Date() : undefined,
+          });
+          message = `Task status updated to ${actionData.status}`;
+          break;
+        }
+        case "add_task_evidence": {
+          result = await storage.createCloseEvidence({
+            taskId: actionData.taskId,
+            description: actionData.description,
+            documentId: actionData.documentId,
+            uploadedBy: userId,
+          });
+          message = "Evidence added to task";
+          break;
+        }
+
+        // Statement actions
+        case "generate_statement": {
+          const statement = await storage.createFinancialStatement({
+            name: actionData.name || `${actionData.type} Statement`,
+            type: actionData.type,
+            periodId: actionData.periodId,
+            createdBy: userId,
+          });
+          result = statement;
+          message = `${actionData.type} statement generated`;
+          break;
+        }
+
+        // Budget actions
+        case "get_budget_variance": {
+          const budgets = await storage.getBudgets();
+          result = budgets.map(b => ({
+            name: b.name,
+            budgeted: b.budgetAmount,
+            actual: b.actualAmount || "0",
+            variance: (parseFloat(b.budgetAmount) - parseFloat(b.actualAmount || "0")).toFixed(2),
+          }));
+          message = `Budget variance report for ${budgets.length} budgets`;
+          break;
+        }
+        case "update_budget": {
+          result = await storage.updateBudget(actionData.budgetId, {
+            budgetAmount: actionData.amount?.toString(),
+            notes: actionData.notes,
+          });
+          message = "Budget updated successfully";
+          break;
+        }
+
+        // Additional invoice actions
+        case "send_invoice": {
+          result = await storage.updateInvoice(actionData.invoiceId, {
+            status: "sent",
+            sentAt: new Date(),
+          });
+          message = "Invoice sent successfully";
+          break;
+        }
+
+        // Additional payment actions
+        case "allocate_payment": {
+          if (actionData.invoiceId) {
+            result = await storage.createPaymentAllocation({
+              paymentId: actionData.paymentId,
+              invoiceId: actionData.invoiceId,
+              amount: actionData.amount?.toString() || "0",
+            });
+          } else if (actionData.billId) {
+            result = await storage.createPaymentAllocation({
+              paymentId: actionData.paymentId,
+              vendorBillId: actionData.billId,
+              amount: actionData.amount?.toString() || "0",
+            });
+          }
+          message = "Payment allocated successfully";
+          break;
+        }
+
+        // Additional approval actions
+        case "delegate_request": {
+          result = await storage.updateApprovalRequest(actionData.requestId, {
+            approverId: actionData.delegateToUserId,
+            comments: `Delegated by ${userId}: ${actionData.reason || ""}`,
+          });
+          message = "Request delegated successfully";
+          break;
+        }
+
+        // Additional reconciliation actions
+        case "create_payment_from_transaction": {
+          const paymentNum = `PAY-${Date.now().toString().slice(-6)}`;
+          const newPayment = await storage.createPayment({
+            paymentNumber: paymentNum,
+            paymentDate: new Date(actionData.transactionDate || new Date()),
+            paymentType: actionData.amount > 0 ? "received" : "sent",
+            amount: Math.abs(actionData.amount || 0).toString(),
+            paymentMethod: "bank_transfer",
+            status: "completed",
+            reference: actionData.reference,
+            createdBy: userId,
+          });
+          result = newPayment;
+          if (newPayment && actionData.transactionId) {
+            await storage.updateBankTransaction(actionData.transactionId, {
+              matchStatus: "matched",
+              matchedPaymentId: newPayment.id,
+            });
+          }
+          message = `Payment ${paymentNum} created from bank transaction`;
+          break;
+        }
+
+        // Statement version actions
+        case "create_statement_version": {
+          result = await storage.createStatementVersion({
+            statementId: actionData.statementId,
+            versionNumber: actionData.versionNumber || 1,
+            status: "draft",
+            data: actionData.data || {},
+            createdBy: userId,
+          });
+          message = "Statement version created";
+          break;
+        }
+        case "publish_statement": {
+          result = await storage.updateStatementVersion(actionData.versionId, {
+            status: "published",
+            publishedAt: new Date(),
+            publishedBy: userId,
+          });
+          message = "Statement published successfully";
+          break;
+        }
+
+        default:
+          return res.status(400).json({ 
+            success: false, 
+            actionType, 
+            message: `Unknown action type '${actionType}'. Please use a supported action type.` 
+          });
+      }
+
+      await storage.createAuditLog({
+        userId,
+        action: `execute_${actionType}`,
+        entityType: actionType.split("_")[1] || "unknown",
+        newValues: actionData,
+      });
+
+      res.json({ success: true, actionType, message, result });
+    } catch (error) {
+      console.error("Action execution error:", error);
+      res.status(500).json({ success: false, actionType, message: "Action execution failed", error: String(error) });
+    }
   });
 
   // ============================================

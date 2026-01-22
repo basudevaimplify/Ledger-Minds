@@ -18,18 +18,47 @@ interface ParsedAction {
   description: string;
 }
 
-function parseAIResponse(content: string): { message: string; action?: ParsedAction } {
-  const actionMatch = content.match(/\[ACTION:(.*?)\]/s);
+interface ParsedResponse {
+  message: string;
+  action?: ParsedAction;
+  quickReplies?: string[];
+  provenance?: string[];
+}
+
+function parseAIResponse(content: string): ParsedResponse {
+  let message = content;
+  let action: ParsedAction | undefined;
+  let quickReplies: string[] | undefined;
+  let provenance: string[] | undefined;
+  
+  // Parse ACTION block (use [\s\S] instead of 's' flag for compatibility)
+  const actionMatch = content.match(/\[ACTION:([\s\S]*?)\]/);
   if (actionMatch) {
     try {
-      const action = JSON.parse(actionMatch[1]);
-      const message = content.replace(/\[ACTION:.*?\]/s, "").trim();
-      return { message, action };
-    } catch {
-      return { message: content };
-    }
+      action = JSON.parse(actionMatch[1]);
+      message = message.replace(/\[ACTION:[\s\S]*?\]/, "").trim();
+    } catch {}
   }
-  return { message: content };
+  
+  // Parse QUICK_REPLIES block
+  const quickMatch = content.match(/\[QUICK_REPLIES:([\s\S]*?)\]/);
+  if (quickMatch) {
+    try {
+      quickReplies = JSON.parse(quickMatch[1]);
+      message = message.replace(/\[QUICK_REPLIES:[\s\S]*?\]/, "").trim();
+    } catch {}
+  }
+  
+  // Parse PROVENANCE block
+  const provMatch = content.match(/\[PROVENANCE:([\s\S]*?)\]/);
+  if (provMatch) {
+    try {
+      provenance = JSON.parse(provMatch[1]);
+      message = message.replace(/\[PROVENANCE:[\s\S]*?\]/, "").trim();
+    } catch {}
+  }
+  
+  return { message, action, quickReplies, provenance };
 }
 
 export function FinanceChat() {
@@ -116,6 +145,11 @@ export function FinanceChat() {
     }
   };
 
+  const handleQuickReply = (reply: string) => {
+    if (isStreaming) return;
+    sendMessage.mutate(reply);
+  };
+
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -147,18 +181,46 @@ export function FinanceChat() {
           >
             <p className="text-sm whitespace-pre-wrap">{parsed.message}</p>
           </div>
+          {!isUser && parsed.provenance && parsed.provenance.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              <span className="text-xs text-muted-foreground">Sources:</span>
+              {parsed.provenance.map((source, i) => (
+                <Badge key={i} variant="outline" className="text-xs font-normal" data-testid={`badge-provenance-${i}`}>
+                  {source}
+                </Badge>
+              ))}
+            </div>
+          )}
           {!isUser && parsed.action && (
             <Card className="mt-2 border-chart-1/30 bg-chart-1/5">
               <CardContent className="p-3">
                 <div className="flex items-center gap-2 mb-2">
                   <Badge variant="secondary" className="text-xs">
-                    {parsed.action.type}
+                    {parsed.action.type.replace(/_/g, " ")}
                   </Badge>
                   <span className="text-xs text-muted-foreground">Pending Confirmation</span>
                 </div>
                 <p className="text-sm">{parsed.action.description}</p>
               </CardContent>
             </Card>
+          )}
+          {!isUser && parsed.quickReplies && parsed.quickReplies.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {parsed.quickReplies.map((reply, i) => (
+                <Button
+                  key={i}
+                  variant="outline"
+                  size="sm"
+                  className="text-xs"
+                  onClick={() => handleQuickReply(reply)}
+                  disabled={isStreaming}
+                  data-testid={`button-quick-reply-${i}`}
+                >
+                  <span className="font-mono mr-1.5 text-muted-foreground">{i + 1}</span>
+                  {reply}
+                </Button>
+              ))}
+            </div>
           )}
           <span className="text-xs text-muted-foreground mt-1">
             {new Date(msg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
@@ -202,7 +264,7 @@ export function FinanceChat() {
                 <Button
                   variant="outline"
                   className="justify-start text-left h-auto py-3"
-                  onClick={() => setInput("Create a new invoice for customer ABC Corp for $5,000")}
+                  onClick={() => setInput("Create a new invoice for $5,000")}
                   data-testid="button-quick-invoice"
                 >
                   <FileText className="h-4 w-4 mr-2 flex-shrink-0" />
@@ -211,16 +273,16 @@ export function FinanceChat() {
                 <Button
                   variant="outline"
                   className="justify-start text-left h-auto py-3"
-                  onClick={() => setInput("Show me accounts payable aging summary")}
-                  data-testid="button-quick-ap"
+                  onClick={() => setInput("Record a payment received for $2,500")}
+                  data-testid="button-quick-payment"
                 >
                   <DollarSign className="h-4 w-4 mr-2 flex-shrink-0" />
-                  <span className="text-sm">AP aging report</span>
+                  <span className="text-sm">Record payment</span>
                 </Button>
                 <Button
                   variant="outline"
                   className="justify-start text-left h-auto py-3"
-                  onClick={() => setInput("What's our budget variance for Q4?")}
+                  onClick={() => setInput("What's our budget variance?")}
                   data-testid="button-quick-budget"
                 >
                   <CheckCircle className="h-4 w-4 mr-2 flex-shrink-0" />
@@ -229,11 +291,47 @@ export function FinanceChat() {
                 <Button
                   variant="outline"
                   className="justify-start text-left h-auto py-3"
-                  onClick={() => setInput("Show pending approvals for me")}
+                  onClick={() => setInput("Show pending approvals")}
                   data-testid="button-quick-approvals"
                 >
                   <AlertCircle className="h-4 w-4 mr-2 flex-shrink-0" />
                   <span className="text-sm">Pending approvals</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  className="justify-start text-left h-auto py-3"
+                  onClick={() => setInput("What's the bank reconciliation status?")}
+                  data-testid="button-quick-recon"
+                >
+                  <FileText className="h-4 w-4 mr-2 flex-shrink-0" />
+                  <span className="text-sm">Reconciliation status</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  className="justify-start text-left h-auto py-3"
+                  onClick={() => setInput("What's the period close status?")}
+                  data-testid="button-quick-close"
+                >
+                  <CheckCircle className="h-4 w-4 mr-2 flex-shrink-0" />
+                  <span className="text-sm">Close status</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  className="justify-start text-left h-auto py-3"
+                  onClick={() => setInput("Generate a Profit & Loss statement")}
+                  data-testid="button-quick-statement"
+                >
+                  <FileText className="h-4 w-4 mr-2 flex-shrink-0" />
+                  <span className="text-sm">Generate P&L</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  className="justify-start text-left h-auto py-3"
+                  onClick={() => setInput("Create a journal entry")}
+                  data-testid="button-quick-journal"
+                >
+                  <DollarSign className="h-4 w-4 mr-2 flex-shrink-0" />
+                  <span className="text-sm">Journal entry</span>
                 </Button>
               </div>
             </div>
