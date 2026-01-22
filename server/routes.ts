@@ -2034,6 +2034,244 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
+  // ============================================
+  // Compliance Tracker
+  // ============================================
+  app.get("/api/compliance/categories", isAuthenticated, async (req: Request, res: Response) => {
+    const categories = await storage.getComplianceCategories();
+    res.json(categories);
+  });
+
+  app.post("/api/compliance/categories", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const { name, description, color } = req.body;
+      if (!name) {
+        return res.status(400).json({ message: "Name is required" });
+      }
+      const category = await storage.createComplianceCategory({ name, description, color });
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_compliance_category",
+        entityType: "compliance_category",
+        entityId: category.id,
+        newValues: { name, description, color },
+      });
+      res.json(category);
+    } catch (error) {
+      console.error("Create compliance category error:", error);
+      res.status(500).json({ message: "Failed to create category" });
+    }
+  });
+
+  app.get("/api/compliance/items", isAuthenticated, async (req: Request, res: Response) => {
+    const items = await storage.getComplianceItems();
+    res.json(items);
+  });
+
+  app.get("/api/compliance/items/:id", isAuthenticated, async (req: Request, res: Response) => {
+    const item = await storage.getComplianceItemById(parseInt(req.params.id));
+    if (!item) {
+      return res.status(404).json({ message: "Item not found" });
+    }
+    res.json(item);
+  });
+
+  app.post("/api/compliance/items", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const { name, description, categoryId, filingType, frequency, dueDate, reminderDays, escalationDays, assigneeId, priority, notes } = req.body;
+      
+      if (!name || !filingType || !frequency || !dueDate) {
+        return res.status(400).json({ message: "Missing required fields: name, filingType, frequency, dueDate" });
+      }
+      
+      const validFilingTypes = ["tax_filing", "regulatory_report", "license_renewal", "audit", "insurance", "contract", "other"];
+      if (!validFilingTypes.includes(filingType)) {
+        return res.status(400).json({ message: "Invalid filing type" });
+      }
+      
+      const validFrequencies = ["one_time", "monthly", "quarterly", "annual"];
+      if (!validFrequencies.includes(frequency)) {
+        return res.status(400).json({ message: "Invalid frequency" });
+      }
+      
+      const item = await storage.createComplianceItem({
+        name,
+        description,
+        categoryId: categoryId || null,
+        filingType,
+        frequency,
+        dueDate: new Date(dueDate),
+        reminderDays: reminderDays || 7,
+        escalationDays: escalationDays || 3,
+        assigneeId: assigneeId || null,
+        priority: priority || "medium",
+        notes: notes || null,
+        status: "pending",
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_compliance_item",
+        entityType: "compliance_item",
+        entityId: item.id,
+        newValues: req.body,
+      });
+      
+      res.json(item);
+    } catch (error) {
+      console.error("Create compliance item error:", error);
+      res.status(500).json({ message: "Failed to create compliance item" });
+    }
+  });
+
+  app.patch("/api/compliance/items/:id", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const itemId = parseInt(req.params.id);
+      const updates = req.body;
+      
+      const validStatuses = ["pending", "in_progress", "completed", "overdue"];
+      if (updates.status && !validStatuses.includes(updates.status)) {
+        return res.status(400).json({ message: "Invalid status value" });
+      }
+      
+      if (updates.status === "completed") {
+        updates.completedAt = new Date();
+        updates.completedBy = req.session.userId;
+      }
+      
+      if (updates.dueDate) {
+        updates.dueDate = new Date(updates.dueDate);
+      }
+      
+      const item = await storage.updateComplianceItem(itemId, updates);
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: updates.status === "completed" ? "complete_compliance_item" : "update_compliance_item",
+        entityType: "compliance_item",
+        entityId: itemId,
+        newValues: updates,
+      });
+      
+      res.json(item);
+    } catch (error) {
+      console.error("Update compliance item error:", error);
+      res.status(500).json({ message: "Failed to update compliance item" });
+    }
+  });
+
+  app.get("/api/compliance/items/:id/evidence", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const itemId = parseInt(req.params.id);
+      const evidence = await storage.getComplianceEvidence(itemId);
+      res.json(evidence);
+    } catch (error) {
+      console.error("Get compliance evidence error:", error);
+      res.status(500).json({ message: "Failed to get evidence" });
+    }
+  });
+
+  app.post("/api/compliance/items/:id/evidence", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const itemId = parseInt(req.params.id);
+      const { documentId, description } = req.body;
+      
+      if (!description && !documentId) {
+        return res.status(400).json({ message: "Evidence must have a description or document reference" });
+      }
+      
+      const evidence = await storage.createComplianceEvidence({
+        complianceItemId: itemId,
+        documentId: documentId || null,
+        description: description || null,
+        uploadedBy: req.session.userId,
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "add_compliance_evidence",
+        entityType: "compliance_evidence",
+        entityId: evidence.id,
+        newValues: { itemId, description, documentId },
+      });
+      
+      res.json(evidence);
+    } catch (error) {
+      console.error("Create compliance evidence error:", error);
+      res.status(500).json({ message: "Failed to add evidence" });
+    }
+  });
+
+  app.get("/api/compliance/stats", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const items = await storage.getComplianceItems();
+      const now = new Date();
+      
+      const total = items.length;
+      const completed = items.filter(i => i.status === "completed").length;
+      const overdue = items.filter(i => i.status !== "completed" && new Date(i.dueDate) < now).length;
+      const dueSoon = items.filter(i => {
+        if (i.status === "completed") return false;
+        const dueDate = new Date(i.dueDate);
+        const daysUntilDue = Math.ceil((dueDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+        return daysUntilDue >= 0 && daysUntilDue <= 7;
+      }).length;
+      const pending = items.filter(i => i.status === "pending" && new Date(i.dueDate) >= now).length;
+      const inProgress = items.filter(i => i.status === "in_progress").length;
+      
+      const upcomingItems = items
+        .filter(i => i.status !== "completed")
+        .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
+        .slice(0, 5);
+      
+      res.json({
+        total,
+        completed,
+        overdue,
+        dueSoon,
+        pending,
+        inProgress,
+        completionRate: total > 0 ? Math.round((completed / total) * 100) : 0,
+        upcomingItems,
+      });
+    } catch (error) {
+      console.error("Get compliance stats error:", error);
+      res.status(500).json({ message: "Failed to get stats" });
+    }
+  });
+
+  app.get("/api/compliance/calendar", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const { month, year } = req.query;
+      const items = await storage.getComplianceItems();
+      const categories = await storage.getComplianceCategories();
+      
+      const categoryMap = new Map(categories.map(c => [c.id, c]));
+      
+      const calendarItems = items.map(item => ({
+        ...item,
+        category: item.categoryId ? categoryMap.get(item.categoryId) : null,
+      }));
+      
+      if (month && year) {
+        const startOfMonth = new Date(parseInt(year as string), parseInt(month as string) - 1, 1);
+        const endOfMonth = new Date(parseInt(year as string), parseInt(month as string), 0);
+        
+        const filteredItems = calendarItems.filter(item => {
+          const dueDate = new Date(item.dueDate);
+          return dueDate >= startOfMonth && dueDate <= endOfMonth;
+        });
+        
+        return res.json(filteredItems);
+      }
+      
+      res.json(calendarItems);
+    } catch (error) {
+      console.error("Get compliance calendar error:", error);
+      res.status(500).json({ message: "Failed to get calendar items" });
+    }
+  });
+
   // Approvals
   app.get("/api/approvals", isAuthenticated, async (req: Request, res: Response) => {
     const approvals = await storage.getApprovalRequests();
