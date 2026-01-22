@@ -19,6 +19,7 @@ import Journals from "@/pages/journals";
 import Budgets from "@/pages/budgets";
 import Reconciliation from "@/pages/reconciliation";
 import PeriodClose from "@/pages/period-close";
+import Compliance from "@/pages/compliance";
 import ChartOfAccounts from "@/pages/chart-of-accounts";
 import Customers from "@/pages/customers";
 import Vendors from "@/pages/vendors";
@@ -86,6 +87,7 @@ function Router() {
         <Route path="/budgets" component={Budgets} />
         <Route path="/reconciliation" component={Reconciliation} />
         <Route path="/close" component={PeriodClose} />
+        <Route path="/compliance" component={Compliance} />
         <Route path="/coa" component={ChartOfAccounts} />
         <Route path="/customers" component={Customers} />
         <Route path="/vendors" component={Vendors} />
