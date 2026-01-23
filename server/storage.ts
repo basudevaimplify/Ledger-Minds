@@ -40,6 +40,13 @@ import {
   scheduledJobs,
   billUploadBatches,
   billUploadItems,
+  gstReturns,
+  gstReturnInvoices,
+  gstReconciliations,
+  gstReconciliationItems,
+  gstMatchingConfig,
+  gstPortalCredentials,
+  gstAuditLog,
   type User,
   type UpsertUser,
   type ChartOfAccount,
@@ -121,6 +128,20 @@ import {
   type InsertBillUploadBatch,
   type BillUploadItem,
   type InsertBillUploadItem,
+  type GstReturn,
+  type InsertGstReturn,
+  type GstReturnInvoice,
+  type InsertGstReturnInvoice,
+  type GstReconciliation,
+  type InsertGstReconciliation,
+  type GstReconciliationItem,
+  type InsertGstReconciliationItem,
+  type GstMatchingConfig,
+  type InsertGstMatchingConfig,
+  type GstPortalCredentials,
+  type InsertGstPortalCredentials,
+  type GstAuditLog,
+  type InsertGstAuditLog,
   approvalRules,
   fiscalPeriods,
   invoiceTemplates,
@@ -1789,6 +1810,197 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(billUploadItems)
       .where(eq(billUploadItems.status, "review"))
       .orderBy(desc(billUploadItems.createdAt));
+  }
+
+  // GST Returns
+  async getGstReturns(gstin?: string): Promise<GstReturn[]> {
+    if (gstin) {
+      return db.select().from(gstReturns)
+        .where(eq(gstReturns.gstin, gstin))
+        .orderBy(desc(gstReturns.uploadedAt));
+    }
+    return db.select().from(gstReturns).orderBy(desc(gstReturns.uploadedAt));
+  }
+
+  async getGstReturnById(id: number): Promise<GstReturn | undefined> {
+    const [ret] = await db.select().from(gstReturns).where(eq(gstReturns.id, id));
+    return ret;
+  }
+
+  async createGstReturn(ret: InsertGstReturn): Promise<GstReturn> {
+    const [created] = await db.insert(gstReturns).values(ret).returning();
+    return created;
+  }
+
+  async updateGstReturn(id: number, ret: Partial<InsertGstReturn>): Promise<GstReturn> {
+    const [updated] = await db.update(gstReturns)
+      .set(ret)
+      .where(eq(gstReturns.id, id))
+      .returning();
+    return updated;
+  }
+
+  // GST Return Invoices
+  async getGstReturnInvoices(returnId: number): Promise<GstReturnInvoice[]> {
+    return db.select().from(gstReturnInvoices)
+      .where(eq(gstReturnInvoices.returnId, returnId))
+      .orderBy(gstReturnInvoices.invoiceDate);
+  }
+
+  async getGstReturnInvoiceById(id: number): Promise<GstReturnInvoice | undefined> {
+    const [inv] = await db.select().from(gstReturnInvoices).where(eq(gstReturnInvoices.id, id));
+    return inv;
+  }
+
+  async createGstReturnInvoice(inv: InsertGstReturnInvoice): Promise<GstReturnInvoice> {
+    const [created] = await db.insert(gstReturnInvoices).values(inv).returning();
+    return created;
+  }
+
+  async createGstReturnInvoices(invs: InsertGstReturnInvoice[]): Promise<GstReturnInvoice[]> {
+    if (invs.length === 0) return [];
+    return db.insert(gstReturnInvoices).values(invs).returning();
+  }
+
+  // GST Reconciliations
+  async getGstReconciliations(gstin?: string): Promise<GstReconciliation[]> {
+    if (gstin) {
+      return db.select().from(gstReconciliations)
+        .where(eq(gstReconciliations.gstin, gstin))
+        .orderBy(desc(gstReconciliations.createdAt));
+    }
+    return db.select().from(gstReconciliations).orderBy(desc(gstReconciliations.createdAt));
+  }
+
+  async getGstReconciliationById(id: number): Promise<GstReconciliation | undefined> {
+    const [rec] = await db.select().from(gstReconciliations).where(eq(gstReconciliations.id, id));
+    return rec;
+  }
+
+  async getGstReconciliationByPeriod(gstin: string, period: string): Promise<GstReconciliation | undefined> {
+    const [rec] = await db.select().from(gstReconciliations)
+      .where(and(eq(gstReconciliations.gstin, gstin), eq(gstReconciliations.returnPeriod, period)));
+    return rec;
+  }
+
+  async createGstReconciliation(rec: InsertGstReconciliation): Promise<GstReconciliation> {
+    const [created] = await db.insert(gstReconciliations).values(rec).returning();
+    return created;
+  }
+
+  async updateGstReconciliation(id: number, rec: Partial<InsertGstReconciliation>): Promise<GstReconciliation> {
+    const [updated] = await db.update(gstReconciliations)
+      .set({ ...rec, updatedAt: new Date() })
+      .where(eq(gstReconciliations.id, id))
+      .returning();
+    return updated;
+  }
+
+  // GST Reconciliation Items
+  async getGstReconciliationItems(reconciliationId: number): Promise<GstReconciliationItem[]> {
+    return db.select().from(gstReconciliationItems)
+      .where(eq(gstReconciliationItems.reconciliationId, reconciliationId))
+      .orderBy(gstReconciliationItems.matchStatus);
+  }
+
+  async getGstReconciliationItemById(id: number): Promise<GstReconciliationItem | undefined> {
+    const [item] = await db.select().from(gstReconciliationItems).where(eq(gstReconciliationItems.id, id));
+    return item;
+  }
+
+  async createGstReconciliationItem(item: InsertGstReconciliationItem): Promise<GstReconciliationItem> {
+    const [created] = await db.insert(gstReconciliationItems).values(item).returning();
+    return created;
+  }
+
+  async createGstReconciliationItems(items: InsertGstReconciliationItem[]): Promise<GstReconciliationItem[]> {
+    if (items.length === 0) return [];
+    return db.insert(gstReconciliationItems).values(items).returning();
+  }
+
+  async updateGstReconciliationItem(id: number, item: Partial<InsertGstReconciliationItem>): Promise<GstReconciliationItem> {
+    const [updated] = await db.update(gstReconciliationItems)
+      .set({ ...item, updatedAt: new Date() })
+      .where(eq(gstReconciliationItems.id, id))
+      .returning();
+    return updated;
+  }
+
+  async bulkUpdateGstReconciliationItems(ids: number[], item: Partial<InsertGstReconciliationItem>): Promise<number> {
+    const result = await db.update(gstReconciliationItems)
+      .set({ ...item, updatedAt: new Date() })
+      .where(sql`${gstReconciliationItems.id} = ANY(${ids})`);
+    return ids.length;
+  }
+
+  // GST Matching Config
+  async getGstMatchingConfigs(gstin?: string): Promise<GstMatchingConfig[]> {
+    if (gstin) {
+      return db.select().from(gstMatchingConfig)
+        .where(eq(gstMatchingConfig.gstin, gstin));
+    }
+    return db.select().from(gstMatchingConfig);
+  }
+
+  async getDefaultGstMatchingConfig(): Promise<GstMatchingConfig | undefined> {
+    const [config] = await db.select().from(gstMatchingConfig)
+      .where(eq(gstMatchingConfig.isDefault, true));
+    return config;
+  }
+
+  async createGstMatchingConfig(config: InsertGstMatchingConfig): Promise<GstMatchingConfig> {
+    const [created] = await db.insert(gstMatchingConfig).values(config).returning();
+    return created;
+  }
+
+  async updateGstMatchingConfig(id: number, config: Partial<InsertGstMatchingConfig>): Promise<GstMatchingConfig> {
+    const [updated] = await db.update(gstMatchingConfig)
+      .set({ ...config, updatedAt: new Date() })
+      .where(eq(gstMatchingConfig.id, id))
+      .returning();
+    return updated;
+  }
+
+  // GST Portal Credentials
+  async getGstPortalCredentials(gstin: string): Promise<GstPortalCredentials | undefined> {
+    const [cred] = await db.select().from(gstPortalCredentials)
+      .where(eq(gstPortalCredentials.gstin, gstin));
+    return cred;
+  }
+
+  async getAllGstPortalCredentials(): Promise<GstPortalCredentials[]> {
+    return db.select().from(gstPortalCredentials).where(eq(gstPortalCredentials.isActive, true));
+  }
+
+  async upsertGstPortalCredentials(cred: InsertGstPortalCredentials): Promise<GstPortalCredentials> {
+    const existing = await this.getGstPortalCredentials(cred.gstin);
+    if (existing) {
+      const [updated] = await db.update(gstPortalCredentials)
+        .set({ ...cred, updatedAt: new Date() })
+        .where(eq(gstPortalCredentials.gstin, cred.gstin))
+        .returning();
+      return updated;
+    }
+    const [created] = await db.insert(gstPortalCredentials).values(cred).returning();
+    return created;
+  }
+
+  // GST Audit Log
+  async createGstAuditLog(log: InsertGstAuditLog): Promise<GstAuditLog> {
+    const [created] = await db.insert(gstAuditLog).values(log).returning();
+    return created;
+  }
+
+  async getGstAuditLogs(gstin?: string, limit = 100): Promise<GstAuditLog[]> {
+    if (gstin) {
+      return db.select().from(gstAuditLog)
+        .where(eq(gstAuditLog.gstin, gstin))
+        .orderBy(desc(gstAuditLog.createdAt))
+        .limit(limit);
+    }
+    return db.select().from(gstAuditLog)
+      .orderBy(desc(gstAuditLog.createdAt))
+      .limit(limit);
   }
 }
 

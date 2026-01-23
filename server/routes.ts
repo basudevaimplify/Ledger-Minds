@@ -5216,5 +5216,457 @@ Keep it brief, professional, and courteous.`;
     res.json(definitions);
   });
 
+  // ============================================
+  // GST Reconciliation Routes
+  // ============================================
+  
+  app.get("/api/gst/returns", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const gstin = req.query.gstin as string | undefined;
+      const returns = await storage.getGstReturns(gstin);
+      res.json(returns);
+    } catch (error) {
+      console.error("Get GST returns error:", error);
+      res.status(500).json({ message: "Failed to get GST returns" });
+    }
+  });
+
+  app.get("/api/gst/returns/:id", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const ret = await storage.getGstReturnById(parseInt(req.params.id));
+      if (!ret) {
+        return res.status(404).json({ message: "GST return not found" });
+      }
+      res.json(ret);
+    } catch (error) {
+      console.error("Get GST return error:", error);
+      res.status(500).json({ message: "Failed to get GST return" });
+    }
+  });
+
+  app.post("/api/gst/returns/upload", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const { gstin, returnType, returnPeriod, fileData, fileName } = req.body;
+      
+      if (!gstin || !returnType || !returnPeriod || !fileData) {
+        return res.status(400).json({ message: "Missing required fields" });
+      }
+      
+      const { parseGstr2bJson } = await import("./gst-reconciliation");
+      
+      let jsonData: any;
+      try {
+        const buffer = Buffer.from(fileData, "base64");
+        jsonData = JSON.parse(buffer.toString("utf-8"));
+      } catch (e) {
+        return res.status(400).json({ message: "Invalid JSON file format" });
+      }
+      
+      const { invoices, totals } = parseGstr2bJson(jsonData);
+      
+      const gstReturn = await storage.createGstReturn({
+        gstin,
+        returnType,
+        returnPeriod,
+        fileName,
+        uploadedBy: req.session.userId,
+        sourceType: "upload",
+        totalInvoices: totals.invoiceCount,
+        totalTaxableValue: totals.taxableValue.toFixed(2),
+        totalIgst: totals.igst.toFixed(2),
+        totalCgst: totals.cgst.toFixed(2),
+        totalSgst: totals.sgst.toFixed(2),
+        totalCess: totals.cess.toFixed(2),
+      });
+      
+      const invoiceRecords = invoices.map(inv => ({
+        returnId: gstReturn.id,
+        supplierGstin: inv.supplierGstin,
+        supplierName: inv.supplierName,
+        invoiceNumber: inv.invoiceNumber,
+        invoiceDate: inv.invoiceDate,
+        invoiceType: inv.invoiceType,
+        placeOfSupply: inv.placeOfSupply,
+        reverseCharge: inv.reverseCharge,
+        taxableValue: inv.taxableValue,
+        igstAmount: inv.igstAmount,
+        cgstAmount: inv.cgstAmount,
+        sgstAmount: inv.sgstAmount,
+        cessAmount: inv.cessAmount,
+        gstRate: inv.gstRate,
+        itcAvailable: inv.itcAvailable,
+        itcReason: inv.itcReason,
+      }));
+      
+      await storage.createGstReturnInvoices(invoiceRecords);
+      
+      await storage.createGstAuditLog({
+        gstin,
+        action: "upload",
+        entityType: "return",
+        entityId: gstReturn.id,
+        details: { returnType, returnPeriod, invoiceCount: totals.invoiceCount },
+        performedBy: req.session.userId,
+      });
+      
+      res.json({ 
+        return: gstReturn, 
+        invoiceCount: invoices.length,
+        totals 
+      });
+    } catch (error) {
+      console.error("Upload GSTR error:", error);
+      res.status(500).json({ message: "Failed to upload GST return" });
+    }
+  });
+
+  app.get("/api/gst/returns/:id/invoices", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const invoices = await storage.getGstReturnInvoices(parseInt(req.params.id));
+      res.json(invoices);
+    } catch (error) {
+      console.error("Get GSTR invoices error:", error);
+      res.status(500).json({ message: "Failed to get invoices" });
+    }
+  });
+
+  app.get("/api/gst/reconciliations", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const gstin = req.query.gstin as string | undefined;
+      const reconciliations = await storage.getGstReconciliations(gstin);
+      res.json(reconciliations);
+    } catch (error) {
+      console.error("Get reconciliations error:", error);
+      res.status(500).json({ message: "Failed to get reconciliations" });
+    }
+  });
+
+  app.get("/api/gst/reconciliations/:id", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const rec = await storage.getGstReconciliationById(parseInt(req.params.id));
+      if (!rec) {
+        return res.status(404).json({ message: "Reconciliation not found" });
+      }
+      res.json(rec);
+    } catch (error) {
+      console.error("Get reconciliation error:", error);
+      res.status(500).json({ message: "Failed to get reconciliation" });
+    }
+  });
+
+  app.post("/api/gst/reconciliations", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const { gstin, returnPeriod, returnId } = req.body;
+      
+      if (!gstin || !returnPeriod) {
+        return res.status(400).json({ message: "GSTIN and return period are required" });
+      }
+      
+      const existing = await storage.getGstReconciliationByPeriod(gstin, returnPeriod);
+      if (existing) {
+        return res.status(400).json({ message: "Reconciliation already exists for this period" });
+      }
+      
+      const reconciliation = await storage.createGstReconciliation({
+        gstin,
+        returnPeriod,
+        returnId,
+        status: "draft",
+      });
+      
+      await storage.createGstAuditLog({
+        gstin,
+        action: "reconcile",
+        entityType: "reconciliation",
+        entityId: reconciliation.id,
+        details: { returnPeriod },
+        performedBy: req.session.userId,
+      });
+      
+      res.json(reconciliation);
+    } catch (error) {
+      console.error("Create reconciliation error:", error);
+      res.status(500).json({ message: "Failed to create reconciliation" });
+    }
+  });
+
+  app.post("/api/gst/reconciliations/:id/run", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const reconciliationId = parseInt(req.params.id);
+      const reconciliation = await storage.getGstReconciliationById(reconciliationId);
+      
+      if (!reconciliation) {
+        return res.status(404).json({ message: "Reconciliation not found" });
+      }
+      
+      if (!reconciliation.returnId) {
+        return res.status(400).json({ message: "No GST return linked to this reconciliation" });
+      }
+      
+      const gstrInvoices = await storage.getGstReturnInvoices(reconciliation.returnId);
+      const vendorBills = await storage.getVendorBills();
+      
+      const periodBills = vendorBills.filter(bill => {
+        if (!bill.billDate) return false;
+        const billDate = new Date(bill.billDate);
+        const month = (billDate.getMonth() + 1).toString().padStart(2, "0");
+        const year = billDate.getFullYear().toString();
+        const billPeriod = month + year;
+        return billPeriod === reconciliation.returnPeriod;
+      });
+      
+      let config = await storage.getDefaultGstMatchingConfig();
+      if (!config) {
+        config = {
+          id: 0,
+          gstin: null,
+          configName: "default",
+          invoiceNumberTolerance: "fuzzy",
+          invoiceDateToleranceDays: 3,
+          taxableValueTolerancePercent: "1",
+          taxAmountTolerancePercent: "1",
+          absoluteToleranceAmount: "1",
+          autoMatchThreshold: 90,
+          fuzzyMatchEnabled: true,
+          isDefault: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+      }
+      
+      const { runReconciliation, calculateTable4 } = await import("./gst-reconciliation");
+      const { items, stats } = await runReconciliation(
+        reconciliationId,
+        gstrInvoices,
+        periodBills,
+        config
+      );
+      
+      await storage.createGstReconciliationItems(items);
+      
+      const createdItems = await storage.getGstReconciliationItems(reconciliationId);
+      const gstrInvoiceMap = new Map(gstrInvoices.map(inv => [inv.id, inv]));
+      const table4Data = calculateTable4(createdItems, gstrInvoiceMap);
+      
+      const eligibleItc = parseFloat(table4Data.igst.eligible) + 
+        parseFloat(table4Data.cgst.eligible) + 
+        parseFloat(table4Data.sgst.eligible);
+      const ineligibleItc = parseFloat(table4Data.igst.ineligible) + 
+        parseFloat(table4Data.cgst.ineligible) + 
+        parseFloat(table4Data.sgst.ineligible);
+      
+      await storage.updateGstReconciliation(reconciliationId, {
+        status: "in_progress",
+        totalGstrInvoices: gstrInvoices.length,
+        totalPurchaseInvoices: periodBills.length,
+        matchedCount: stats.matched,
+        mismatchedCount: stats.mismatched,
+        missingInGstrCount: stats.missingInGstr,
+        missingInBooksCount: stats.missingInBooks,
+        eligibleItc: eligibleItc.toFixed(2),
+        ineligibleItc: ineligibleItc.toFixed(2),
+        table4Data,
+      });
+      
+      await storage.createGstAuditLog({
+        gstin: reconciliation.gstin,
+        action: "match",
+        entityType: "reconciliation",
+        entityId: reconciliationId,
+        details: { stats, table4Data },
+        performedBy: req.session.userId,
+      });
+      
+      res.json({ 
+        stats, 
+        table4Data,
+        itemCount: items.length 
+      });
+    } catch (error) {
+      console.error("Run reconciliation error:", error);
+      res.status(500).json({ message: "Failed to run reconciliation" });
+    }
+  });
+
+  app.get("/api/gst/reconciliations/:id/items", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const items = await storage.getGstReconciliationItems(parseInt(req.params.id));
+      res.json(items);
+    } catch (error) {
+      console.error("Get reconciliation items error:", error);
+      res.status(500).json({ message: "Failed to get items" });
+    }
+  });
+
+  app.patch("/api/gst/reconciliation-items/:id", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const itemId = parseInt(req.params.id);
+      const { action, actionReason, itcClaimStatus, notes, matchStatus } = req.body;
+      
+      const item = await storage.updateGstReconciliationItem(itemId, {
+        action,
+        actionReason,
+        actionBy: req.session.userId,
+        actionAt: new Date(),
+        itcClaimStatus,
+        notes,
+        matchStatus,
+      });
+      
+      res.json(item);
+    } catch (error) {
+      console.error("Update reconciliation item error:", error);
+      res.status(500).json({ message: "Failed to update item" });
+    }
+  });
+
+  app.post("/api/gst/reconciliation-items/bulk-action", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const { itemIds, action, actionReason, itcClaimStatus } = req.body;
+      
+      if (!Array.isArray(itemIds) || itemIds.length === 0) {
+        return res.status(400).json({ message: "Item IDs required" });
+      }
+      
+      await storage.bulkUpdateGstReconciliationItems(itemIds, {
+        action,
+        actionReason,
+        actionBy: req.session.userId,
+        actionAt: new Date(),
+        itcClaimStatus,
+      });
+      
+      res.json({ updated: itemIds.length });
+    } catch (error) {
+      console.error("Bulk action error:", error);
+      res.status(500).json({ message: "Failed to perform bulk action" });
+    }
+  });
+
+  app.get("/api/gst/reconciliations/:id/table4", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const reconciliation = await storage.getGstReconciliationById(parseInt(req.params.id));
+      if (!reconciliation) {
+        return res.status(404).json({ message: "Reconciliation not found" });
+      }
+      
+      if (reconciliation.table4Data) {
+        return res.json(reconciliation.table4Data);
+      }
+      
+      const items = await storage.getGstReconciliationItems(reconciliation.id);
+      if (reconciliation.returnId) {
+        const gstrInvoices = await storage.getGstReturnInvoices(reconciliation.returnId);
+        const gstrInvoiceMap = new Map(gstrInvoices.map(inv => [inv.id, inv]));
+        
+        const { calculateTable4 } = await import("./gst-reconciliation");
+        const table4Data = calculateTable4(items, gstrInvoiceMap);
+        
+        await storage.updateGstReconciliation(reconciliation.id, { table4Data });
+        
+        res.json(table4Data);
+      } else {
+        res.json({
+          igst: { eligible: "0", ineligible: "0", reversed: "0" },
+          cgst: { eligible: "0", ineligible: "0", reversed: "0" },
+          sgst: { eligible: "0", ineligible: "0", reversed: "0" },
+          cess: { eligible: "0", ineligible: "0", reversed: "0" },
+        });
+      }
+    } catch (error) {
+      console.error("Get Table 4 error:", error);
+      res.status(500).json({ message: "Failed to get Table 4 data" });
+    }
+  });
+
+  app.post("/api/gst/reconciliations/:id/complete", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const reconciliationId = parseInt(req.params.id);
+      const reconciliation = await storage.updateGstReconciliation(reconciliationId, {
+        status: "completed",
+        reconciledBy: req.session.userId,
+        reconciledAt: new Date(),
+      });
+      
+      await storage.createGstAuditLog({
+        gstin: reconciliation.gstin,
+        action: "reconcile",
+        entityType: "reconciliation",
+        entityId: reconciliationId,
+        details: { status: "completed" },
+        performedBy: req.session.userId,
+      });
+      
+      res.json(reconciliation);
+    } catch (error) {
+      console.error("Complete reconciliation error:", error);
+      res.status(500).json({ message: "Failed to complete reconciliation" });
+    }
+  });
+
+  app.get("/api/gst/matching-config", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const gstin = req.query.gstin as string | undefined;
+      const configs = await storage.getGstMatchingConfigs(gstin);
+      res.json(configs);
+    } catch (error) {
+      console.error("Get matching config error:", error);
+      res.status(500).json({ message: "Failed to get config" });
+    }
+  });
+
+  app.post("/api/gst/matching-config", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      const config = await storage.createGstMatchingConfig(req.body);
+      res.json(config);
+    } catch (error) {
+      console.error("Create matching config error:", error);
+      res.status(500).json({ message: "Failed to create config" });
+    }
+  });
+
+  app.patch("/api/gst/matching-config/:id", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      const config = await storage.updateGstMatchingConfig(parseInt(req.params.id), req.body);
+      res.json(config);
+    } catch (error) {
+      console.error("Update matching config error:", error);
+      res.status(500).json({ message: "Failed to update config" });
+    }
+  });
+
+  app.get("/api/gst/portal-credentials", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      const credentials = await storage.getAllGstPortalCredentials();
+      res.json(credentials.map(c => ({ ...c, username: c.username ? "***" : null })));
+    } catch (error) {
+      console.error("Get portal credentials error:", error);
+      res.status(500).json({ message: "Failed to get credentials" });
+    }
+  });
+
+  app.post("/api/gst/portal-credentials", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      const { gstin, username } = req.body;
+      const cred = await storage.upsertGstPortalCredentials({ gstin, username });
+      res.json({ ...cred, username: "***" });
+    } catch (error) {
+      console.error("Save portal credentials error:", error);
+      res.status(500).json({ message: "Failed to save credentials" });
+    }
+  });
+
+  app.get("/api/gst/audit-log", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const gstin = req.query.gstin as string | undefined;
+      const limit = parseInt(req.query.limit as string) || 100;
+      const logs = await storage.getGstAuditLogs(gstin, limit);
+      res.json(logs);
+    } catch (error) {
+      console.error("Get GST audit log error:", error);
+      res.status(500).json({ message: "Failed to get audit log" });
+    }
+  });
+
   return httpServer;
 }

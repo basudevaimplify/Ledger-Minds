@@ -831,8 +831,171 @@ export interface StatementData {
 }
 
 // ============================================
+// GST Reconciliation (GSTR-2B/2A)
+// ============================================
+export const gstReturns = pgTable("gst_returns", {
+  id: serial("id").primaryKey(),
+  gstin: varchar("gstin", { length: 15 }).notNull(),
+  returnType: text("return_type").notNull(), // gstr2a, gstr2b
+  returnPeriod: varchar("return_period", { length: 7 }).notNull(), // MMYYYY format
+  uploadedAt: timestamp("uploaded_at").defaultNow().notNull(),
+  uploadedBy: varchar("uploaded_by"),
+  sourceType: text("source_type").default("upload"), // upload, api_sync
+  fileName: text("file_name"),
+  fileSize: integer("file_size"),
+  totalInvoices: integer("total_invoices").default(0),
+  totalTaxableValue: decimal("total_taxable_value", { precision: 15, scale: 2 }).default("0"),
+  totalIgst: decimal("total_igst", { precision: 15, scale: 2 }).default("0"),
+  totalCgst: decimal("total_cgst", { precision: 15, scale: 2 }).default("0"),
+  totalSgst: decimal("total_sgst", { precision: 15, scale: 2 }).default("0"),
+  totalCess: decimal("total_cess", { precision: 15, scale: 2 }).default("0"),
+  status: text("status").default("active"), // active, superseded
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const gstReturnInvoices = pgTable("gst_return_invoices", {
+  id: serial("id").primaryKey(),
+  returnId: integer("return_id").notNull().references(() => gstReturns.id),
+  supplierGstin: varchar("supplier_gstin", { length: 15 }).notNull(),
+  supplierName: text("supplier_name"),
+  invoiceNumber: text("invoice_number").notNull(),
+  invoiceDate: timestamp("invoice_date"),
+  invoiceType: text("invoice_type"), // B2B, B2BA, CDNR, CDNRA, ISD, IMPG, IMPGSEZ
+  placeOfSupply: varchar("place_of_supply", { length: 2 }),
+  reverseCharge: boolean("reverse_charge").default(false),
+  taxableValue: decimal("taxable_value", { precision: 15, scale: 2 }).default("0"),
+  igstAmount: decimal("igst_amount", { precision: 15, scale: 2 }).default("0"),
+  cgstAmount: decimal("cgst_amount", { precision: 15, scale: 2 }).default("0"),
+  sgstAmount: decimal("sgst_amount", { precision: 15, scale: 2 }).default("0"),
+  cessAmount: decimal("cess_amount", { precision: 15, scale: 2 }).default("0"),
+  gstRate: decimal("gst_rate", { precision: 5, scale: 2 }),
+  itcAvailable: text("itc_available"), // Y, N
+  itcReason: text("itc_reason"),
+  noteType: text("note_type"), // C (credit), D (debit) for CDN
+  noteNumber: text("note_number"),
+  noteDate: timestamp("note_date"),
+  originalInvoiceNumber: text("original_invoice_number"), // For amendments/CDN
+  originalInvoiceDate: timestamp("original_invoice_date"),
+  filingStatus: text("filing_status"), // filed, amended
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ({
+  returnIdIdx: index("gst_return_inv_return_idx").on(table.returnId),
+  supplierGstinIdx: index("gst_return_inv_gstin_idx").on(table.supplierGstin),
+}));
+
+export const gstReconciliations = pgTable("gst_reconciliations", {
+  id: serial("id").primaryKey(),
+  gstin: varchar("gstin", { length: 15 }).notNull(),
+  returnPeriod: varchar("return_period", { length: 7 }).notNull(), // MMYYYY format
+  returnId: integer("return_id").references(() => gstReturns.id),
+  status: text("status").default("draft"), // draft, in_progress, completed, locked
+  totalGstrInvoices: integer("total_gstr_invoices").default(0),
+  totalPurchaseInvoices: integer("total_purchase_invoices").default(0),
+  matchedCount: integer("matched_count").default(0),
+  mismatchedCount: integer("mismatched_count").default(0),
+  missingInGstrCount: integer("missing_in_gstr_count").default(0),
+  missingInBooksCount: integer("missing_in_books_count").default(0),
+  eligibleItc: decimal("eligible_itc", { precision: 15, scale: 2 }).default("0"),
+  ineligibleItc: decimal("ineligible_itc", { precision: 15, scale: 2 }).default("0"),
+  reversedItc: decimal("reversed_itc", { precision: 15, scale: 2 }).default("0"),
+  carryForwardItc: decimal("carry_forward_itc", { precision: 15, scale: 2 }).default("0"),
+  table4Data: jsonb("table4_data").$type<{
+    igst: { eligible: string; ineligible: string; reversed: string };
+    cgst: { eligible: string; ineligible: string; reversed: string };
+    sgst: { eligible: string; ineligible: string; reversed: string };
+    cess: { eligible: string; ineligible: string; reversed: string };
+  }>(),
+  reconciledBy: varchar("reconciled_by"),
+  reconciledAt: timestamp("reconciled_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const gstReconciliationItems = pgTable("gst_reconciliation_items", {
+  id: serial("id").primaryKey(),
+  reconciliationId: integer("reconciliation_id").notNull().references(() => gstReconciliations.id),
+  gstrInvoiceId: integer("gstr_invoice_id").references(() => gstReturnInvoices.id),
+  vendorBillId: integer("vendor_bill_id").references(() => vendorBills.id),
+  matchStatus: text("match_status").notNull(), // matched, mismatched, missing_in_gstr, missing_in_books, pending
+  matchType: text("match_type"), // exact, fuzzy, manual
+  matchScore: integer("match_score"), // 0-100 confidence score
+  mismatchReasons: jsonb("mismatch_reasons").$type<{
+    invoiceNumber?: boolean;
+    invoiceDate?: boolean;
+    taxableValue?: boolean;
+    igst?: boolean;
+    cgst?: boolean;
+    sgst?: boolean;
+    supplierGstin?: boolean;
+  }>(),
+  varianceAmount: decimal("variance_amount", { precision: 15, scale: 2 }),
+  action: text("action"), // accept, reject, defer, amend
+  actionReason: text("action_reason"),
+  actionBy: varchar("action_by"),
+  actionAt: timestamp("action_at"),
+  itcClaimStatus: text("itc_claim_status"), // claimed, not_claimed, reversed, ineligible
+  itcAmount: decimal("itc_amount", { precision: 15, scale: 2 }),
+  carryForwardPeriod: varchar("carry_forward_period", { length: 7 }), // For missing invoices
+  isCarriedForward: boolean("is_carried_forward").default(false),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  reconciliationIdIdx: index("gst_recon_item_recon_idx").on(table.reconciliationId),
+  matchStatusIdx: index("gst_recon_item_status_idx").on(table.matchStatus),
+}));
+
+export const gstMatchingConfig = pgTable("gst_matching_config", {
+  id: serial("id").primaryKey(),
+  gstin: varchar("gstin", { length: 15 }),
+  configName: text("config_name").notNull(),
+  invoiceNumberTolerance: text("invoice_number_tolerance").default("exact"), // exact, prefix, fuzzy
+  invoiceDateToleranceDays: integer("invoice_date_tolerance_days").default(0),
+  taxableValueTolerancePercent: decimal("taxable_value_tolerance_percent", { precision: 5, scale: 2 }).default("0"),
+  taxAmountTolerancePercent: decimal("tax_amount_tolerance_percent", { precision: 5, scale: 2 }).default("0"),
+  absoluteToleranceAmount: decimal("absolute_tolerance_amount", { precision: 15, scale: 2 }).default("1"),
+  autoMatchThreshold: integer("auto_match_threshold").default(95), // Score above which to auto-match
+  fuzzyMatchEnabled: boolean("fuzzy_match_enabled").default(true),
+  isDefault: boolean("is_default").default(false),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const gstPortalCredentials = pgTable("gst_portal_credentials", {
+  id: serial("id").primaryKey(),
+  gstin: varchar("gstin", { length: 15 }).notNull().unique(),
+  username: text("username"),
+  lastSyncAt: timestamp("last_sync_at"),
+  syncStatus: text("sync_status"), // pending, in_progress, success, failed
+  syncError: text("sync_error"),
+  isActive: boolean("is_active").default(true),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const gstAuditLog = pgTable("gst_audit_log", {
+  id: serial("id").primaryKey(),
+  gstin: varchar("gstin", { length: 15 }),
+  action: text("action").notNull(), // upload, sync, match, reconcile, claim_itc, reverse_itc
+  entityType: text("entity_type"), // return, invoice, reconciliation
+  entityId: integer("entity_id"),
+  details: jsonb("details"),
+  performedBy: varchar("performed_by"),
+  ipAddress: varchar("ip_address", { length: 45 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
 // Insert Schemas & Types
 // ============================================
+export const insertGstReturnSchema = createInsertSchema(gstReturns).omit({ id: true, createdAt: true });
+export const insertGstReturnInvoiceSchema = createInsertSchema(gstReturnInvoices).omit({ id: true, createdAt: true });
+export const insertGstReconciliationSchema = createInsertSchema(gstReconciliations).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertGstReconciliationItemSchema = createInsertSchema(gstReconciliationItems).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertGstMatchingConfigSchema = createInsertSchema(gstMatchingConfig).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertGstPortalCredentialsSchema = createInsertSchema(gstPortalCredentials).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertGstAuditLogSchema = createInsertSchema(gstAuditLog).omit({ id: true, createdAt: true });
+
 export const insertRoleSchema = createInsertSchema(roles).omit({ id: true, createdAt: true });
 export const insertUserRoleSchema = createInsertSchema(userRoles).omit({ id: true, createdAt: true });
 export const insertChartOfAccountsSchema = createInsertSchema(chartOfAccounts).omit({ id: true, createdAt: true, updatedAt: true });
@@ -958,3 +1121,17 @@ export type BillUploadBatch = typeof billUploadBatches.$inferSelect;
 export type InsertBillUploadBatch = z.infer<typeof insertBillUploadBatchSchema>;
 export type BillUploadItem = typeof billUploadItems.$inferSelect;
 export type InsertBillUploadItem = z.infer<typeof insertBillUploadItemSchema>;
+export type GstReturn = typeof gstReturns.$inferSelect;
+export type InsertGstReturn = z.infer<typeof insertGstReturnSchema>;
+export type GstReturnInvoice = typeof gstReturnInvoices.$inferSelect;
+export type InsertGstReturnInvoice = z.infer<typeof insertGstReturnInvoiceSchema>;
+export type GstReconciliation = typeof gstReconciliations.$inferSelect;
+export type InsertGstReconciliation = z.infer<typeof insertGstReconciliationSchema>;
+export type GstReconciliationItem = typeof gstReconciliationItems.$inferSelect;
+export type InsertGstReconciliationItem = z.infer<typeof insertGstReconciliationItemSchema>;
+export type GstMatchingConfig = typeof gstMatchingConfig.$inferSelect;
+export type InsertGstMatchingConfig = z.infer<typeof insertGstMatchingConfigSchema>;
+export type GstPortalCredentials = typeof gstPortalCredentials.$inferSelect;
+export type InsertGstPortalCredentials = z.infer<typeof insertGstPortalCredentialsSchema>;
+export type GstAuditLog = typeof gstAuditLog.$inferSelect;
+export type InsertGstAuditLog = z.infer<typeof insertGstAuditLogSchema>;

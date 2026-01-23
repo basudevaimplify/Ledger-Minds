@@ -77,6 +77,7 @@ const financeItems: NavItem[] = [
 const managementItems: NavItem[] = [
   { title: "Budgets", url: "/budgets", permissions: ["manage_budgets", "view_budgets", "view_project_budgets"] },
   { title: "Reconciliation", url: "/reconciliation", permissions: ["manage_reconciliation"] },
+  { title: "GST Reconciliation", url: "/gst-reconciliation", permissions: ["manage_reconciliation"] },
   { title: "Period Close", url: "/close", permissions: ["manage_close", "close"] },
   { title: "Compliance", url: "/compliance", permissions: ["config", "manage_close", "review"] },
 ];
