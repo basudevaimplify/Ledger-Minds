@@ -471,6 +471,528 @@ export async function registerRoutes(
     res.json({ bill: updated, payment });
   });
 
+  // ============================================
+  // Vendor Bill Bulk Upload & Review Queue
+  // ============================================
+
+  // Get all upload batches
+  app.get("/api/vendor-bills/upload-batches", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
+    try {
+      const batches = await storage.getBillUploadBatches();
+      res.json(batches);
+    } catch (error) {
+      console.error("Get upload batches error:", error);
+      res.status(500).json({ message: "Failed to get upload batches" });
+    }
+  });
+
+  // Get batch details with items
+  app.get("/api/vendor-bills/upload-batches/:id", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
+    try {
+      const batchId = parseInt(req.params.id);
+      const batch = await storage.getBillUploadBatchById(batchId);
+      if (!batch) {
+        return res.status(404).json({ message: "Batch not found" });
+      }
+      const items = await storage.getBillUploadItems(batchId);
+      res.json({ batch, items });
+    } catch (error) {
+      console.error("Get batch details error:", error);
+      res.status(500).json({ message: "Failed to get batch details" });
+    }
+  });
+
+  // Get review queue (all items pending review)
+  app.get("/api/vendor-bills/review-queue", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
+    try {
+      const items = await storage.getPendingReviewItems();
+      res.json(items);
+    } catch (error) {
+      console.error("Get review queue error:", error);
+      res.status(500).json({ message: "Failed to get review queue" });
+    }
+  });
+
+  // Create new upload batch (for bulk file upload)
+  app.post("/api/vendor-bills/upload-batches", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
+    try {
+      const batchSchema = z.object({
+        batchName: z.string().optional(),
+        uploadType: z.enum(["file", "excel", "drag_drop"]),
+        totalFiles: z.number().int().min(1),
+      });
+      
+      const validated = batchSchema.parse(req.body);
+      
+      const batch = await storage.createBillUploadBatch({
+        batchName: validated.batchName || `Batch ${new Date().toISOString().split('T')[0]}`,
+        uploadType: validated.uploadType,
+        totalFiles: validated.totalFiles,
+        processedFiles: 0,
+        successCount: 0,
+        failedCount: 0,
+        status: "pending",
+        createdBy: req.session.userId,
+        startedAt: new Date(),
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_upload_batch",
+        entityType: "bill_upload_batch",
+        entityId: batch.id,
+        newValues: { batchName: batch.batchName, totalFiles: validated.totalFiles },
+      });
+      
+      res.json(batch);
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid input", errors: error.errors });
+      }
+      console.error("Create upload batch error:", error);
+      res.status(500).json({ message: "Failed to create upload batch" });
+    }
+  });
+
+  // Process uploaded file in batch (extract & queue for review)
+  app.post("/api/vendor-bills/upload-batches/:id/process-file", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
+    try {
+      const batchId = parseInt(req.params.id);
+      const batch = await storage.getBillUploadBatchById(batchId);
+      if (!batch) {
+        return res.status(404).json({ message: "Batch not found" });
+      }
+      
+      const fileSchema = z.object({
+        fileName: z.string(),
+        fileData: z.string(), // base64 encoded
+        fileSize: z.number().optional(),
+        fileType: z.string().optional(),
+      });
+      
+      const validated = fileSchema.parse(req.body);
+      
+      // Create upload item
+      const item = await storage.createBillUploadItem({
+        batchId,
+        fileName: validated.fileName,
+        fileSize: validated.fileSize || 0,
+        fileType: validated.fileType || "application/octet-stream",
+        status: "processing",
+      });
+      
+      try {
+        // Extract data using AI
+        const { extractVendorBillData, matchOrCreateVendor } = await import("./document-processor");
+        const fileBuffer = Buffer.from(validated.fileData, "base64");
+        
+        const extractedData = await extractVendorBillData(validated.fileName, "", fileBuffer);
+        
+        // Try to match vendor
+        const vendorMatch = await matchOrCreateVendor(extractedData);
+        
+        // Update item with extracted data
+        await storage.updateBillUploadItem(item.id, {
+          status: "review",
+          extractedData: {
+            vendor: extractedData.vendor,
+            invoiceNumber: extractedData.billDetails.billNumber,
+            date: extractedData.billDetails.billDate,
+            dueDate: extractedData.billDetails.dueDate,
+            subtotal: extractedData.amounts.subtotal,
+            taxAmount: extractedData.amounts.totalTax,
+            totalAmount: extractedData.amounts.totalAmount,
+            lineItems: extractedData.lineItems,
+            notes: `Place of Supply: ${extractedData.placeOfSupply || 'N/A'}`,
+            rawText: extractedData.rawText,
+          } as any,
+          vendorId: vendorMatch.vendorId,
+          mismatchFlags: vendorMatch.mismatch ? {
+            gstin: vendorMatch.mismatch.gstinMismatch,
+            name: vendorMatch.mismatch.nameMismatch,
+            address: vendorMatch.mismatch.addressMismatch,
+          } : {},
+        });
+        
+        // Update batch progress
+        await storage.updateBillUploadBatch(batchId, {
+          processedFiles: (batch.processedFiles || 0) + 1,
+          successCount: (batch.successCount || 0) + 1,
+          status: "processing",
+        });
+        
+        res.json({ 
+          item: await storage.getBillUploadItemById(item.id),
+          vendorMatch,
+          extractedData,
+        });
+      } catch (extractError: any) {
+        // Mark item as failed
+        await storage.updateBillUploadItem(item.id, {
+          status: "failed",
+          errorMessage: extractError.message,
+        });
+        
+        await storage.updateBillUploadBatch(batchId, {
+          processedFiles: (batch.processedFiles || 0) + 1,
+          failedCount: (batch.failedCount || 0) + 1,
+          errorLog: [...(batch.errorLog || []), {
+            file: validated.fileName,
+            message: extractError.message,
+            timestamp: new Date().toISOString(),
+          }],
+        });
+        
+        res.json({ 
+          item: await storage.getBillUploadItemById(item.id),
+          error: extractError.message,
+        });
+      }
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid input", errors: error.errors });
+      }
+      console.error("Process file error:", error);
+      res.status(500).json({ message: "Failed to process file" });
+    }
+  });
+
+  // Approve review item and create vendor bill
+  app.post("/api/vendor-bills/upload-items/:id/approve", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
+    try {
+      const itemId = parseInt(req.params.id);
+      const item = await storage.getBillUploadItemById(itemId);
+      if (!item) {
+        return res.status(404).json({ message: "Upload item not found" });
+      }
+      
+      if (item.status !== "review") {
+        return res.status(400).json({ message: "Item is not in review status" });
+      }
+      
+      const approvalSchema = z.object({
+        vendorId: z.number().int().positive(),
+        billNumber: z.string().min(1),
+        billDate: z.string(),
+        dueDate: z.string(),
+        subtotal: z.number(),
+        taxAmount: z.number().optional().default(0),
+        notes: z.string().optional(),
+        expenseAccountId: z.number().optional(),
+        isSelfTds: z.boolean().optional().default(false),
+        tdsSection: z.string().optional(),
+        tdsRate: z.number().optional(),
+        isRcm: z.boolean().optional().default(false),
+        gstTreatment: z.string().optional(),
+        vendorGstin: z.string().optional(),
+      });
+      
+      const validated = approvalSchema.parse(req.body);
+      const totalAmount = validated.subtotal + validated.taxAmount;
+      
+      // Create the vendor bill
+      const bill = await storage.createVendorBill({
+        billNumber: validated.billNumber,
+        vendorId: validated.vendorId,
+        billDate: new Date(validated.billDate),
+        dueDate: new Date(validated.dueDate),
+        subtotal: String(validated.subtotal),
+        taxAmount: String(validated.taxAmount),
+        totalAmount: String(totalAmount),
+        status: "draft",
+        notes: validated.notes,
+        uploadBatchId: item.batchId,
+        expenseAccountId: validated.expenseAccountId,
+        isSelfTds: validated.isSelfTds,
+        tdsSection: validated.tdsSection,
+        tdsRate: validated.tdsRate ? String(validated.tdsRate) : null,
+        isRcm: validated.isRcm,
+        gstTreatment: validated.gstTreatment,
+        vendorGstin: validated.vendorGstin,
+        createdBy: req.session.userId,
+      });
+      
+      // Update item status
+      await storage.updateBillUploadItem(itemId, {
+        status: "synced",
+        vendorBillId: bill.id,
+        reviewedBy: req.session.userId,
+        reviewedAt: new Date(),
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "approve_upload_item",
+        entityType: "bill_upload_item",
+        entityId: itemId,
+        newValues: { vendorBillId: bill.id },
+      });
+      
+      res.json({ bill, item: await storage.getBillUploadItemById(itemId) });
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid input", errors: error.errors });
+      }
+      console.error("Approve item error:", error);
+      res.status(500).json({ message: "Failed to approve item" });
+    }
+  });
+
+  // Reject review item
+  app.post("/api/vendor-bills/upload-items/:id/reject", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
+    try {
+      const itemId = parseInt(req.params.id);
+      const item = await storage.getBillUploadItemById(itemId);
+      if (!item) {
+        return res.status(404).json({ message: "Upload item not found" });
+      }
+      
+      const { reason } = req.body;
+      
+      await storage.updateBillUploadItem(itemId, {
+        status: "failed",
+        errorMessage: reason || "Rejected during review",
+        reviewedBy: req.session.userId,
+        reviewedAt: new Date(),
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "reject_upload_item",
+        entityType: "bill_upload_item",
+        entityId: itemId,
+        newValues: { reason },
+      });
+      
+      res.json({ item: await storage.getBillUploadItemById(itemId) });
+    } catch (error) {
+      console.error("Reject item error:", error);
+      res.status(500).json({ message: "Failed to reject item" });
+    }
+  });
+
+  // Download Excel import template
+  app.get("/api/vendor-bills/import-template", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
+    try {
+      const ExcelJS = await import("exceljs");
+      const workbook = new ExcelJS.default.Workbook();
+      const sheet = workbook.addWorksheet("Vendor Bills Template");
+      
+      // Define columns with headers and examples
+      sheet.columns = [
+        { header: "Bill Number*", key: "billNumber", width: 15 },
+        { header: "Vendor Name*", key: "vendorName", width: 25 },
+        { header: "Vendor GSTIN", key: "vendorGstin", width: 18 },
+        { header: "Bill Date* (YYYY-MM-DD)", key: "billDate", width: 20 },
+        { header: "Due Date* (YYYY-MM-DD)", key: "dueDate", width: 20 },
+        { header: "Subtotal*", key: "subtotal", width: 12 },
+        { header: "CGST Amount", key: "cgstAmount", width: 12 },
+        { header: "SGST Amount", key: "sgstAmount", width: 12 },
+        { header: "IGST Amount", key: "igstAmount", width: 12 },
+        { header: "Total Tax", key: "totalTax", width: 12 },
+        { header: "Total Amount*", key: "totalAmount", width: 14 },
+        { header: "GST Treatment", key: "gstTreatment", width: 15 },
+        { header: "Place of Supply", key: "placeOfSupply", width: 18 },
+        { header: "Self TDS (Y/N)", key: "isSelfTds", width: 12 },
+        { header: "TDS Section", key: "tdsSection", width: 12 },
+        { header: "TDS Rate %", key: "tdsRate", width: 10 },
+        { header: "RCM (Y/N)", key: "isRcm", width: 10 },
+        { header: "HSN/SAC Code", key: "hsnSacCode", width: 12 },
+        { header: "Description", key: "description", width: 30 },
+        { header: "Notes", key: "notes", width: 25 },
+      ];
+      
+      // Style header row
+      sheet.getRow(1).font = { bold: true };
+      sheet.getRow(1).fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FFE0E0E0" },
+      };
+      
+      // Add example row
+      sheet.addRow({
+        billNumber: "INV-2024-001",
+        vendorName: "ABC Consulting Pvt Ltd",
+        vendorGstin: "27AABCS1234M1ZM",
+        billDate: "2024-01-15",
+        dueDate: "2024-02-14",
+        subtotal: 10000,
+        cgstAmount: 900,
+        sgstAmount: 900,
+        igstAmount: 0,
+        totalTax: 1800,
+        totalAmount: 11800,
+        gstTreatment: "registered",
+        placeOfSupply: "Maharashtra",
+        isSelfTds: "N",
+        tdsSection: "",
+        tdsRate: "",
+        isRcm: "N",
+        hsnSacCode: "998311",
+        description: "Professional consulting services",
+        notes: "Q1 consulting fees",
+      });
+      
+      // Add instructions row
+      sheet.addRow({});
+      sheet.addRow({
+        billNumber: "INSTRUCTIONS:",
+        vendorName: "Fields marked with * are required",
+      });
+      sheet.addRow({
+        billNumber: "GST Treatment values:",
+        vendorName: "registered, unregistered, composition, uin_holder, overseas, sez",
+      });
+      sheet.addRow({
+        billNumber: "TDS Sections:",
+        vendorName: "194C (Contractors), 194J (Professional), 194H (Commission), 194I (Rent), 194A (Interest), 194Q (Purchase)",
+      });
+      
+      // Generate buffer
+      const buffer = await workbook.xlsx.writeBuffer();
+      
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      res.setHeader("Content-Disposition", "attachment; filename=vendor_bills_import_template.xlsx");
+      res.send(Buffer.from(buffer));
+    } catch (error) {
+      console.error("Generate template error:", error);
+      res.status(500).json({ message: "Failed to generate template" });
+    }
+  });
+
+  // Import vendor bills from Excel
+  app.post("/api/vendor-bills/import-excel", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
+    try {
+      const { fileData, fileName } = req.body;
+      
+      if (!fileData) {
+        return res.status(400).json({ message: "File data is required" });
+      }
+      
+      const { parseSpreadsheet } = await import("./document-processor");
+      const fileBuffer = Buffer.from(fileData, "base64");
+      
+      // Parse spreadsheet
+      const parseResult = await parseSpreadsheet(fileName || "import.xlsx", fileBuffer);
+      
+      if (parseResult.rows.length === 0) {
+        return res.status(400).json({ message: "No data found in file" });
+      }
+      
+      // Create upload batch
+      const batch = await storage.createBillUploadBatch({
+        batchName: `Excel Import ${new Date().toISOString().split('T')[0]}`,
+        uploadType: "excel",
+        totalFiles: parseResult.rows.length,
+        processedFiles: 0,
+        successCount: 0,
+        failedCount: 0,
+        status: "processing",
+        createdBy: req.session.userId,
+        startedAt: new Date(),
+      });
+      
+      const results: { success: number; failed: number; errors: Array<{ row: number; message: string }> } = {
+        success: 0,
+        failed: 0,
+        errors: [],
+      };
+      
+      for (let i = 0; i < parseResult.rows.length; i++) {
+        const row = parseResult.rows[i];
+        try {
+          const data = row.data;
+          
+          // Validate required fields
+          if (!data.billNumber && !data["Bill Number*"]) {
+            throw new Error("Bill Number is required");
+          }
+          if (!data.vendorName && !data["Vendor Name*"]) {
+            throw new Error("Vendor Name is required");
+          }
+          
+          const billNumber = data.billNumber || data["Bill Number*"] || `IMP-${Date.now()}-${i}`;
+          const vendorName = data.vendorName || data["Vendor Name*"];
+          
+          // Find or create vendor
+          const vendors = await storage.getVendors();
+          let vendor = vendors.find(v => v.name.toLowerCase() === String(vendorName).toLowerCase());
+          
+          if (!vendor) {
+            vendor = await storage.createVendor({
+              code: `V${Date.now().toString().slice(-6)}`,
+              name: String(vendorName),
+              taxId: data.vendorGstin || data["Vendor GSTIN"] || null,
+              isActive: true,
+            });
+          }
+          
+          const subtotal = parseFloat(data.subtotal || data["Subtotal*"] || 0);
+          const totalTax = parseFloat(data.totalTax || data["Total Tax"] || 0);
+          const totalAmount = parseFloat(data.totalAmount || data["Total Amount*"] || subtotal + totalTax);
+          
+          // Create vendor bill
+          await storage.createVendorBill({
+            billNumber: String(billNumber),
+            vendorId: vendor.id,
+            billDate: new Date(data.billDate || data["Bill Date* (YYYY-MM-DD)"] || new Date()),
+            dueDate: new Date(data.dueDate || data["Due Date* (YYYY-MM-DD)"] || new Date()),
+            subtotal: String(subtotal),
+            taxAmount: String(totalTax),
+            totalAmount: String(totalAmount),
+            cgstAmount: String(data.cgstAmount || data["CGST Amount"] || 0),
+            sgstAmount: String(data.sgstAmount || data["SGST Amount"] || 0),
+            igstAmount: String(data.igstAmount || data["IGST Amount"] || 0),
+            vendorGstin: data.vendorGstin || data["Vendor GSTIN"] || null,
+            gstTreatment: data.gstTreatment || data["GST Treatment"] || null,
+            placeOfSupply: data.placeOfSupply || data["Place of Supply"] || null,
+            isSelfTds: (data.isSelfTds || data["Self TDS (Y/N)"] || "").toLowerCase() === "y",
+            tdsSection: data.tdsSection || data["TDS Section"] || null,
+            tdsRate: data.tdsRate || data["TDS Rate %"] ? String(data.tdsRate || data["TDS Rate %"]) : null,
+            isRcm: (data.isRcm || data["RCM (Y/N)"] || "").toLowerCase() === "y",
+            notes: data.notes || data["Notes"] || `Imported from Excel row ${i + 2}`,
+            uploadBatchId: batch.id,
+            status: "pending_review",
+            createdBy: req.session.userId,
+          });
+          
+          results.success++;
+        } catch (rowError: any) {
+          results.failed++;
+          results.errors.push({ row: i + 2, message: rowError.message });
+        }
+      }
+      
+      // Update batch status
+      await storage.updateBillUploadBatch(batch.id, {
+        processedFiles: results.success + results.failed,
+        successCount: results.success,
+        failedCount: results.failed,
+        status: results.failed === 0 ? "completed" : "completed",
+        completedAt: new Date(),
+        errorLog: results.errors.map(e => ({
+          row: e.row,
+          message: e.message,
+          timestamp: new Date().toISOString(),
+        })),
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "import_vendor_bills",
+        entityType: "bill_upload_batch",
+        entityId: batch.id,
+        newValues: { success: results.success, failed: results.failed },
+      });
+      
+      res.json({ batch, results });
+    } catch (error) {
+      console.error("Import Excel error:", error);
+      res.status(500).json({ message: "Failed to import Excel file" });
+    }
+  });
+
   // Multi-bill Payment Allocation
   app.post("/api/payments/allocate", isAuthenticated, requirePermission("create_payments"), async (req: Request, res: Response) => {
     const { paymentId, allocations } = req.body;

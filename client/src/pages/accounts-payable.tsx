@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, FileText, Download, Clock, Loader2, CreditCard } from "lucide-react";
+import { Plus, FileText, Download, Clock, Loader2, CreditCard, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -28,6 +28,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { VendorBill, Vendor, Payment } from "@shared/schema";
 import { VendorBillDialog } from "@/components/vendor-bill-dialog";
+import { BillUploadDialog } from "@/components/bill-upload-dialog";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
@@ -68,6 +69,7 @@ export default function AccountsPayable() {
   const [billAllocations, setBillAllocations] = useState<Record<number, string>>({});
   const [useExistingPayment, setUseExistingPayment] = useState(false);
   const [selectedPaymentId, setSelectedPaymentId] = useState<number | null>(null);
+  const [bulkUploadOpen, setBulkUploadOpen] = useState(false);
 
   const { data: bills = [], isLoading } = useQuery<VendorBill[]>({
     queryKey: ["/api/vendor-bills"],
@@ -337,6 +339,10 @@ export default function AccountsPayable() {
           <Button variant="outline" onClick={openMultiPayDialog} data-testid="button-pay-multiple">
             <CreditCard className="h-4 w-4 mr-2" />
             Pay Multiple Bills
+          </Button>
+          <Button variant="outline" onClick={() => setBulkUploadOpen(true)} data-testid="button-bulk-upload">
+            <Upload className="h-4 w-4 mr-2" />
+            Bulk Upload
           </Button>
           <Button onClick={() => { setSelectedBill(null); setDialogOpen(true); }} data-testid="button-new-bill">
             <Plus className="h-4 w-4 mr-2" />
@@ -721,6 +727,15 @@ export default function AccountsPayable() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <BillUploadDialog
+        open={bulkUploadOpen}
+        onOpenChange={setBulkUploadOpen}
+        onSuccess={() => {
+          queryClient.invalidateQueries({ queryKey: ["/api/vendor-bills"] });
+          setBulkUploadOpen(false);
+        }}
+      />
     </div>
   );
 }

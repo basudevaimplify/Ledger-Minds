@@ -38,6 +38,8 @@ import {
   statementPacks,
   notifications,
   scheduledJobs,
+  billUploadBatches,
+  billUploadItems,
   type User,
   type UpsertUser,
   type ChartOfAccount,
@@ -115,6 +117,10 @@ import {
   type InsertNotification,
   type ScheduledJob,
   type InsertScheduledJob,
+  type BillUploadBatch,
+  type InsertBillUploadBatch,
+  type BillUploadItem,
+  type InsertBillUploadItem,
   approvalRules,
   fiscalPeriods,
   invoiceTemplates,
@@ -368,6 +374,19 @@ export interface IStorage {
   createScheduledJob(job: InsertScheduledJob): Promise<ScheduledJob>;
   updateScheduledJob(jobName: string, job: Partial<InsertScheduledJob>): Promise<ScheduledJob>;
   recordJobRun(jobName: string, result: 'success' | 'failed', error?: string): Promise<void>;
+  
+  // Bill Upload Batches
+  getBillUploadBatches(): Promise<BillUploadBatch[]>;
+  getBillUploadBatchById(id: number): Promise<BillUploadBatch | undefined>;
+  createBillUploadBatch(batch: InsertBillUploadBatch): Promise<BillUploadBatch>;
+  updateBillUploadBatch(id: number, batch: Partial<InsertBillUploadBatch>): Promise<BillUploadBatch>;
+  
+  // Bill Upload Items
+  getBillUploadItems(batchId: number): Promise<BillUploadItem[]>;
+  getBillUploadItemById(id: number): Promise<BillUploadItem | undefined>;
+  createBillUploadItem(item: InsertBillUploadItem): Promise<BillUploadItem>;
+  updateBillUploadItem(id: number, item: Partial<InsertBillUploadItem>): Promise<BillUploadItem>;
+  getPendingReviewItems(): Promise<BillUploadItem[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -1716,6 +1735,60 @@ export class DatabaseStorage implements IStorage {
         updatedAt: new Date(),
       })
       .where(eq(scheduledJobs.jobName, jobName));
+  }
+
+  // Bill Upload Batches
+  async getBillUploadBatches(): Promise<BillUploadBatch[]> {
+    return db.select().from(billUploadBatches).orderBy(desc(billUploadBatches.createdAt));
+  }
+
+  async getBillUploadBatchById(id: number): Promise<BillUploadBatch | undefined> {
+    const [batch] = await db.select().from(billUploadBatches).where(eq(billUploadBatches.id, id));
+    return batch;
+  }
+
+  async createBillUploadBatch(batch: InsertBillUploadBatch): Promise<BillUploadBatch> {
+    const [created] = await db.insert(billUploadBatches).values(batch).returning();
+    return created;
+  }
+
+  async updateBillUploadBatch(id: number, batch: Partial<InsertBillUploadBatch>): Promise<BillUploadBatch> {
+    const [updated] = await db.update(billUploadBatches)
+      .set(batch)
+      .where(eq(billUploadBatches.id, id))
+      .returning();
+    return updated;
+  }
+
+  // Bill Upload Items
+  async getBillUploadItems(batchId: number): Promise<BillUploadItem[]> {
+    return db.select().from(billUploadItems)
+      .where(eq(billUploadItems.batchId, batchId))
+      .orderBy(billUploadItems.createdAt);
+  }
+
+  async getBillUploadItemById(id: number): Promise<BillUploadItem | undefined> {
+    const [item] = await db.select().from(billUploadItems).where(eq(billUploadItems.id, id));
+    return item;
+  }
+
+  async createBillUploadItem(item: InsertBillUploadItem): Promise<BillUploadItem> {
+    const [created] = await db.insert(billUploadItems).values(item).returning();
+    return created;
+  }
+
+  async updateBillUploadItem(id: number, item: Partial<InsertBillUploadItem>): Promise<BillUploadItem> {
+    const [updated] = await db.update(billUploadItems)
+      .set({ ...item, updatedAt: new Date() })
+      .where(eq(billUploadItems.id, id))
+      .returning();
+    return updated;
+  }
+
+  async getPendingReviewItems(): Promise<BillUploadItem[]> {
+    return db.select().from(billUploadItems)
+      .where(eq(billUploadItems.status, "review"))
+      .orderBy(desc(billUploadItems.createdAt));
   }
 }
 

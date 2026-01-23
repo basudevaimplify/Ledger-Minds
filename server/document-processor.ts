@@ -1182,3 +1182,508 @@ export async function findSimilarDocuments(extractedData: ExtractedDocumentData)
   
   return similar;
 }
+
+// ============================================
+// Vendor Bill Extraction with GSTIN & Mismatch Detection
+// ============================================
+
+// Indian GSTIN format: 2 digits state code + 10 char PAN + 1 entity code + 1 char Z + 1 check digit
+const GSTIN_REGEX = /\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z][Z][0-9A-Z])\b/gi;
+
+// HSN Code (4-8 digits) and SAC Code (6 digits for services)
+const HSN_REGEX = /\bHSN\s*:?\s*(\d{4,8})\b/gi;
+const SAC_REGEX = /\bSAC\s*:?\s*(\d{6})\b/gi;
+
+// GST rate detection
+const GST_RATE_PATTERNS = [
+  { pattern: /IGST\s*@?\s*(\d+(?:\.\d+)?)\s*%/i, type: "IGST" },
+  { pattern: /CGST\s*@?\s*(\d+(?:\.\d+)?)\s*%/i, type: "CGST" },
+  { pattern: /SGST\s*@?\s*(\d+(?:\.\d+)?)\s*%/i, type: "SGST" },
+  { pattern: /GST\s*@?\s*(\d+(?:\.\d+)?)\s*%/i, type: "GST" },
+];
+
+// TDS Section patterns
+const TDS_PATTERNS = [
+  { pattern: /TDS\s*(?:u\/s|u\.s\.|under\s+section)?\s*194C/i, section: "194C" },
+  { pattern: /TDS\s*(?:u\/s|u\.s\.|under\s+section)?\s*194J/i, section: "194J" },
+  { pattern: /TDS\s*(?:u\/s|u\.s\.|under\s+section)?\s*194H/i, section: "194H" },
+  { pattern: /TDS\s*(?:u\/s|u\.s\.|under\s+section)?\s*194I/i, section: "194I" },
+  { pattern: /TDS\s*(?:u\/s|u\.s\.|under\s+section)?\s*194A/i, section: "194A" },
+  { pattern: /TDS\s*(?:u\/s|u\.s\.|under\s+section)?\s*194Q/i, section: "194Q" },
+];
+
+export interface VendorBillExtractionResult {
+  vendor: {
+    name: string | null;
+    gstin: string | null;
+    pan: string | null;
+    address: string | null;
+    email: string | null;
+    phone: string | null;
+  };
+  billDetails: {
+    billNumber: string | null;
+    billDate: string | null;
+    dueDate: string | null;
+    poNumber: string | null;
+    poDate: string | null;
+  };
+  amounts: {
+    subtotal: number | null;
+    cgstAmount: number | null;
+    sgstAmount: number | null;
+    igstAmount: number | null;
+    cessAmount: number | null;
+    totalTax: number | null;
+    tdsAmount: number | null;
+    totalAmount: number | null;
+    roundOff: number | null;
+  };
+  taxDetails: {
+    gstRate: number | null;
+    cgstRate: number | null;
+    sgstRate: number | null;
+    igstRate: number | null;
+    isRcm: boolean;
+    tdsSection: string | null;
+    tdsRate: number | null;
+    hsnCodes: string[];
+    sacCodes: string[];
+  };
+  lineItems: Array<{
+    description: string;
+    hsnSac: string | null;
+    quantity: number | null;
+    unitPrice: number | null;
+    amount: number | null;
+    gstRate: number | null;
+    gstAmount: number | null;
+  }>;
+  placeOfSupply: string | null;
+  isInterState: boolean;
+  rawText: string;
+  confidence: number;
+}
+
+export interface VendorMismatchResult {
+  hasMismatch: boolean;
+  gstinMismatch: boolean;
+  nameMismatch: boolean;
+  addressMismatch: boolean;
+  details: {
+    extractedGstin: string | null;
+    masterGstin: string | null;
+    extractedName: string | null;
+    masterName: string | null;
+    extractedAddress: string | null;
+    masterAddress: string | null;
+    nameSimilarity: number;
+    addressSimilarity: number;
+  };
+  suggestions: string[];
+}
+
+// Validate GSTIN format
+export function validateGSTIN(gstin: string): boolean {
+  if (!gstin || gstin.length !== 15) return false;
+  
+  const pattern = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z][Z][0-9A-Z]$/;
+  return pattern.test(gstin.toUpperCase());
+}
+
+// Extract PAN from GSTIN
+export function extractPANFromGSTIN(gstin: string): string | null {
+  if (!validateGSTIN(gstin)) return null;
+  return gstin.substring(2, 12);
+}
+
+// Get state code from GSTIN
+export function getStateFromGSTIN(gstin: string): { code: string; name: string } | null {
+  if (!validateGSTIN(gstin)) return null;
+  
+  const stateCode = gstin.substring(0, 2);
+  const stateCodes: Record<string, string> = {
+    "01": "Jammu & Kashmir", "02": "Himachal Pradesh", "03": "Punjab",
+    "04": "Chandigarh", "05": "Uttarakhand", "06": "Haryana",
+    "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh",
+    "10": "Bihar", "11": "Sikkim", "12": "Arunachal Pradesh",
+    "13": "Nagaland", "14": "Manipur", "15": "Mizoram",
+    "16": "Tripura", "17": "Meghalaya", "18": "Assam",
+    "19": "West Bengal", "20": "Jharkhand", "21": "Odisha",
+    "22": "Chhattisgarh", "23": "Madhya Pradesh", "24": "Gujarat",
+    "26": "Dadra Nagar Haveli", "27": "Maharashtra", "28": "Andhra Pradesh (Old)",
+    "29": "Karnataka", "30": "Goa", "31": "Lakshadweep",
+    "32": "Kerala", "33": "Tamil Nadu", "34": "Puducherry",
+    "35": "Andaman & Nicobar", "36": "Telangana", "37": "Andhra Pradesh",
+  };
+  
+  return { code: stateCode, name: stateCodes[stateCode] || "Unknown" };
+}
+
+// Calculate string similarity (Levenshtein-based)
+function calculateSimilarity(str1: string, str2: string): number {
+  if (!str1 || !str2) return 0;
+  
+  const s1 = str1.toLowerCase().trim();
+  const s2 = str2.toLowerCase().trim();
+  
+  if (s1 === s2) return 100;
+  
+  const longer = s1.length > s2.length ? s1 : s2;
+  const shorter = s1.length > s2.length ? s2 : s1;
+  
+  if (longer.length === 0) return 100;
+  
+  // Simple word overlap similarity
+  const words1 = new Set(s1.split(/\s+/).filter(w => w.length > 2));
+  const words2 = new Set(s2.split(/\s+/).filter(w => w.length > 2));
+  
+  let matches = 0;
+  for (const word of words1) {
+    if (words2.has(word)) matches++;
+  }
+  
+  const totalWords = Math.max(words1.size, words2.size);
+  if (totalWords === 0) return 0;
+  
+  return Math.round((matches / totalWords) * 100);
+}
+
+// Detect vendor mismatch
+export async function detectVendorMismatch(
+  extractedData: VendorBillExtractionResult,
+  vendorId: number
+): Promise<VendorMismatchResult> {
+  const vendor = await storage.getVendorById(vendorId);
+  
+  if (!vendor) {
+    return {
+      hasMismatch: false,
+      gstinMismatch: false,
+      nameMismatch: false,
+      addressMismatch: false,
+      details: {
+        extractedGstin: extractedData.vendor.gstin,
+        masterGstin: null,
+        extractedName: extractedData.vendor.name,
+        masterName: null,
+        extractedAddress: extractedData.vendor.address,
+        masterAddress: null,
+        nameSimilarity: 0,
+        addressSimilarity: 0,
+      },
+      suggestions: ["Vendor not found in master data"],
+    };
+  }
+  
+  const extractedGstin = extractedData.vendor.gstin?.toUpperCase() || null;
+  const masterGstin = vendor.taxId?.toUpperCase() || null;
+  const gstinMismatch = extractedGstin && masterGstin && extractedGstin !== masterGstin;
+  
+  const nameSimilarity = calculateSimilarity(
+    extractedData.vendor.name || "",
+    vendor.name || ""
+  );
+  const nameMismatch = nameSimilarity < 70;
+  
+  const addressSimilarity = calculateSimilarity(
+    extractedData.vendor.address || "",
+    vendor.address || ""
+  );
+  const addressMismatch = addressSimilarity < 50;
+  
+  const suggestions: string[] = [];
+  if (gstinMismatch) {
+    suggestions.push(`GSTIN mismatch: Document shows ${extractedGstin}, master has ${masterGstin}`);
+  }
+  if (nameMismatch) {
+    suggestions.push(`Vendor name may differ: Document shows "${extractedData.vendor.name}", master has "${vendor.name}"`);
+  }
+  if (addressMismatch) {
+    suggestions.push(`Address differs significantly from master record`);
+  }
+  
+  return {
+    hasMismatch: gstinMismatch || nameMismatch || addressMismatch,
+    gstinMismatch: !!gstinMismatch,
+    nameMismatch,
+    addressMismatch,
+    details: {
+      extractedGstin,
+      masterGstin,
+      extractedName: extractedData.vendor.name,
+      masterName: vendor.name,
+      extractedAddress: extractedData.vendor.address,
+      masterAddress: vendor.address,
+      nameSimilarity,
+      addressSimilarity,
+    },
+    suggestions,
+  };
+}
+
+// AI-powered vendor bill extraction with India tax compliance
+export async function extractVendorBillData(
+  fileName: string,
+  filePath: string,
+  fileBuffer?: Buffer
+): Promise<VendorBillExtractionResult> {
+  let imageData: string;
+  
+  if (fileBuffer && fileBuffer.length > 0) {
+    imageData = fileBuffer.toString("base64");
+  } else if (filePath && fs.existsSync(filePath)) {
+    const buffer = fs.readFileSync(filePath);
+    imageData = buffer.toString("base64");
+  } else {
+    throw new Error("No valid file data available");
+  }
+
+  const mimeType = getImageMimeType(fileName);
+  const imageUrl = `data:${mimeType};base64,${imageData}`;
+
+  const prompt = `You are an expert document processor for Indian accounting systems. Extract structured data from this vendor bill/invoice.
+
+IMPORTANT: This is an Indian tax document. Look for:
+1. GSTIN (15-character alphanumeric: 2 digits state + 10 char PAN + 1 entity + Z + 1 checksum)
+2. GST breakdown: CGST, SGST (intra-state) or IGST (inter-state)
+3. HSN codes (goods: 4-8 digits) or SAC codes (services: 6 digits)
+4. TDS applicability (sections 194C, 194J, 194H, 194I, 194A, 194Q)
+5. Reverse Charge Mechanism (RCM) if applicable
+6. Place of Supply and whether inter-state or intra-state
+
+Extract and respond with JSON:
+{
+  "vendor": {
+    "name": "vendor/supplier company name",
+    "gstin": "15-char GSTIN exactly as shown",
+    "pan": "10-char PAN if visible",
+    "address": "full address",
+    "email": "email if visible",
+    "phone": "phone if visible"
+  },
+  "billDetails": {
+    "billNumber": "invoice/bill number",
+    "billDate": "YYYY-MM-DD",
+    "dueDate": "YYYY-MM-DD or null",
+    "poNumber": "PO reference if any",
+    "poDate": "YYYY-MM-DD or null"
+  },
+  "amounts": {
+    "subtotal": 0.00,
+    "cgstAmount": 0.00,
+    "sgstAmount": 0.00,
+    "igstAmount": 0.00,
+    "cessAmount": 0.00,
+    "totalTax": 0.00,
+    "tdsAmount": 0.00,
+    "totalAmount": 0.00,
+    "roundOff": 0.00
+  },
+  "taxDetails": {
+    "gstRate": null or overall GST rate,
+    "cgstRate": null or rate,
+    "sgstRate": null or rate,
+    "igstRate": null or rate,
+    "isRcm": false,
+    "tdsSection": "194J" or null,
+    "tdsRate": null or rate,
+    "hsnCodes": ["list of HSN codes"],
+    "sacCodes": ["list of SAC codes"]
+  },
+  "lineItems": [
+    {
+      "description": "item description",
+      "hsnSac": "HSN or SAC code",
+      "quantity": 1,
+      "unitPrice": 0.00,
+      "amount": 0.00,
+      "gstRate": 18,
+      "gstAmount": 0.00
+    }
+  ],
+  "placeOfSupply": "State name or code",
+  "isInterState": false,
+  "rawText": "all text from document",
+  "confidence": 0-100
+}
+
+Use null for fields you cannot find. Amounts should be numbers without currency symbols.`;
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            {
+              type: "image_url",
+              image_url: { url: imageUrl, detail: "high" },
+            },
+          ],
+        },
+      ],
+      response_format: { type: "json_object" },
+      max_completion_tokens: 4000,
+    });
+
+    const result = JSON.parse(response.choices[0]?.message?.content || "{}");
+    
+    // Post-process to validate GSTIN
+    if (result.vendor?.gstin) {
+      result.vendor.gstin = result.vendor.gstin.toUpperCase().replace(/\s/g, "");
+      if (!validateGSTIN(result.vendor.gstin)) {
+        result.vendor.gstin = null;
+      }
+    }
+    
+    return {
+      vendor: {
+        name: result.vendor?.name || null,
+        gstin: result.vendor?.gstin || null,
+        pan: result.vendor?.pan || null,
+        address: result.vendor?.address || null,
+        email: result.vendor?.email || null,
+        phone: result.vendor?.phone || null,
+      },
+      billDetails: {
+        billNumber: result.billDetails?.billNumber || null,
+        billDate: result.billDetails?.billDate || null,
+        dueDate: result.billDetails?.dueDate || null,
+        poNumber: result.billDetails?.poNumber || null,
+        poDate: result.billDetails?.poDate || null,
+      },
+      amounts: {
+        subtotal: result.amounts?.subtotal ?? null,
+        cgstAmount: result.amounts?.cgstAmount ?? null,
+        sgstAmount: result.amounts?.sgstAmount ?? null,
+        igstAmount: result.amounts?.igstAmount ?? null,
+        cessAmount: result.amounts?.cessAmount ?? null,
+        totalTax: result.amounts?.totalTax ?? null,
+        tdsAmount: result.amounts?.tdsAmount ?? null,
+        totalAmount: result.amounts?.totalAmount ?? null,
+        roundOff: result.amounts?.roundOff ?? null,
+      },
+      taxDetails: {
+        gstRate: result.taxDetails?.gstRate ?? null,
+        cgstRate: result.taxDetails?.cgstRate ?? null,
+        sgstRate: result.taxDetails?.sgstRate ?? null,
+        igstRate: result.taxDetails?.igstRate ?? null,
+        isRcm: result.taxDetails?.isRcm === true,
+        tdsSection: result.taxDetails?.tdsSection || null,
+        tdsRate: result.taxDetails?.tdsRate ?? null,
+        hsnCodes: result.taxDetails?.hsnCodes || [],
+        sacCodes: result.taxDetails?.sacCodes || [],
+      },
+      lineItems: Array.isArray(result.lineItems) ? result.lineItems : [],
+      placeOfSupply: result.placeOfSupply || null,
+      isInterState: result.isInterState === true,
+      rawText: result.rawText || "",
+      confidence: Math.min(100, Math.max(0, result.confidence || 0)),
+    };
+  } catch (error) {
+    console.error("Vendor bill extraction error:", error);
+    throw error;
+  }
+}
+
+// Suggest ledger account based on line item description and tax codes
+export async function suggestLedgerAccount(
+  description: string,
+  hsnSacCode: string | null,
+  amount: number
+): Promise<{ accountId: number | null; accountName: string | null; confidence: number }> {
+  const accounts = await storage.getChartOfAccounts();
+  const expenseAccounts = accounts.filter(a => a.type === "expense" && a.isActive);
+  
+  if (expenseAccounts.length === 0) {
+    return { accountId: null, accountName: null, confidence: 0 };
+  }
+  
+  // Simple keyword matching for common expense types
+  const descLower = description.toLowerCase();
+  
+  const mappings: Record<string, string[]> = {
+    "professional": ["legal", "consultant", "professional", "advisory", "audit"],
+    "rent": ["rent", "lease", "premises"],
+    "utilities": ["electricity", "water", "utility", "power"],
+    "office": ["office", "stationery", "supplies"],
+    "travel": ["travel", "transport", "cab", "flight", "hotel"],
+    "repairs": ["repair", "maintenance", "amc", "service"],
+    "marketing": ["marketing", "advertising", "promotion"],
+    "communication": ["phone", "internet", "telecom", "mobile"],
+    "insurance": ["insurance", "premium"],
+    "software": ["software", "subscription", "license", "saas"],
+  };
+  
+  for (const [category, keywords] of Object.entries(mappings)) {
+    if (keywords.some(k => descLower.includes(k))) {
+      // Find matching expense account
+      const match = expenseAccounts.find(
+        a => a.name.toLowerCase().includes(category) || 
+             a.code.toLowerCase().includes(category)
+      );
+      if (match) {
+        return { accountId: match.id, accountName: match.name, confidence: 75 };
+      }
+    }
+  }
+  
+  // Default to first expense account with low confidence
+  const defaultAccount = expenseAccounts.find(a => a.name.toLowerCase().includes("operating") || a.name.toLowerCase().includes("expense"));
+  if (defaultAccount) {
+    return { accountId: defaultAccount.id, accountName: defaultAccount.name, confidence: 30 };
+  }
+  
+  return { accountId: expenseAccounts[0].id, accountName: expenseAccounts[0].name, confidence: 20 };
+}
+
+// Match vendor by GSTIN or name
+export async function matchOrCreateVendor(
+  extractedData: VendorBillExtractionResult
+): Promise<{ vendorId: number; isNew: boolean; mismatch: VendorMismatchResult | null }> {
+  const vendors = await storage.getVendors();
+  
+  // First try exact GSTIN match
+  if (extractedData.vendor.gstin) {
+    const gstinMatch = vendors.find(
+      v => v.taxId?.toUpperCase() === extractedData.vendor.gstin?.toUpperCase()
+    );
+    if (gstinMatch) {
+      const mismatch = await detectVendorMismatch(extractedData, gstinMatch.id);
+      return { vendorId: gstinMatch.id, isNew: false, mismatch };
+    }
+  }
+  
+  // Try name similarity match
+  if (extractedData.vendor.name) {
+    let bestMatch: { vendor: typeof vendors[0]; similarity: number } | null = null;
+    
+    for (const vendor of vendors) {
+      const similarity = calculateSimilarity(extractedData.vendor.name, vendor.name);
+      if (similarity >= 80 && (!bestMatch || similarity > bestMatch.similarity)) {
+        bestMatch = { vendor, similarity };
+      }
+    }
+    
+    if (bestMatch) {
+      const mismatch = await detectVendorMismatch(extractedData, bestMatch.vendor.id);
+      return { vendorId: bestMatch.vendor.id, isNew: false, mismatch };
+    }
+  }
+  
+  // Create new vendor
+  const newVendor = await storage.createVendor({
+    code: `V${Date.now().toString().slice(-6)}`,
+    name: extractedData.vendor.name || "Unknown Vendor",
+    email: extractedData.vendor.email || null,
+    phone: extractedData.vendor.phone || null,
+    address: extractedData.vendor.address || null,
+    taxId: extractedData.vendor.gstin || null,
+    isActive: true,
+  });
+  
+  return { vendorId: newVendor.id, isNew: true, mismatch: null };
+}

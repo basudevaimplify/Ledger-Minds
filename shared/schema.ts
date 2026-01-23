@@ -170,12 +170,93 @@ export const vendorBills = pgTable("vendor_bills", {
   taxAmount: decimal("tax_amount", { precision: 15, scale: 2 }).default("0"),
   totalAmount: decimal("total_amount", { precision: 15, scale: 2 }).notNull(),
   paidAmount: decimal("paid_amount", { precision: 15, scale: 2 }).default("0"),
-  status: text("status").default("draft").notNull(), // draft, approved, posted, paid, partially_paid
+  status: text("status").default("draft").notNull(), // draft, pending_review, approved, posted, paid, partially_paid
   costCenterId: integer("cost_center_id").references(() => costCenters.id),
   notes: text("notes"),
+  
+  // GSTIN and Tax Compliance (India)
+  vendorGstin: varchar("vendor_gstin", { length: 15 }),
+  extractedGstin: varchar("extracted_gstin", { length: 15 }), // From document OCR
+  gstinMismatch: boolean("gstin_mismatch").default(false),
+  
+  // GST Treatment
+  gstTreatment: text("gst_treatment"), // registered, unregistered, composition, uin_holder, overseas, sez
+  placeOfSupply: varchar("place_of_supply", { length: 50 }),
+  isInterState: boolean("is_inter_state").default(false),
+  
+  // GST Amounts Breakdown
+  cgstAmount: decimal("cgst_amount", { precision: 15, scale: 2 }).default("0"),
+  sgstAmount: decimal("sgst_amount", { precision: 15, scale: 2 }).default("0"),
+  igstAmount: decimal("igst_amount", { precision: 15, scale: 2 }).default("0"),
+  cessAmount: decimal("cess_amount", { precision: 15, scale: 2 }).default("0"),
+  
+  // Self-TDS (TDS to be deducted by payer)
+  isSelfTds: boolean("is_self_tds").default(false),
+  tdsSection: varchar("tds_section", { length: 10 }), // 194C, 194J, etc.
+  tdsRate: decimal("tds_rate", { precision: 5, scale: 2 }),
+  tdsAmount: decimal("tds_amount", { precision: 15, scale: 2 }).default("0"),
+  
+  // Reverse Charge Mechanism (RCM)
+  isRcm: boolean("is_rcm").default(false),
+  rcmGstAmount: decimal("rcm_gst_amount", { precision: 15, scale: 2 }).default("0"),
+  
+  // Extracted data for review
+  extractedVendorName: text("extracted_vendor_name"),
+  extractedVendorAddress: text("extracted_vendor_address"),
+  vendorNameMismatch: boolean("vendor_name_mismatch").default(false),
+  vendorAddressMismatch: boolean("vendor_address_mismatch").default(false),
+  
+  // Ledger mapping
+  expenseAccountId: integer("expense_account_id").references(() => chartOfAccounts.id),
+  
+  // Upload tracking
+  uploadBatchId: integer("upload_batch_id"),
+  
   createdBy: varchar("created_by"),
   approvedBy: varchar("approved_by"),
   approvedAt: timestamp("approved_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Bill Upload Batches (for tracking bulk uploads)
+// ============================================
+export const billUploadBatches = pgTable("bill_upload_batches", {
+  id: serial("id").primaryKey(),
+  batchName: text("batch_name"),
+  uploadType: text("upload_type").notNull(), // file, excel, drag_drop
+  totalFiles: integer("total_files").default(0),
+  processedFiles: integer("processed_files").default(0),
+  successCount: integer("success_count").default(0),
+  failedCount: integer("failed_count").default(0),
+  status: text("status").default("pending").notNull(), // pending, processing, completed, failed, review_pending
+  errorLog: jsonb("error_log").$type<{ row?: number; file?: string; message: string; timestamp: string }[]>().default([]),
+  processingLog: jsonb("processing_log").$type<{ file: string; status: string; message?: string; timestamp: string }[]>().default([]),
+  createdBy: varchar("created_by"),
+  startedAt: timestamp("started_at"),
+  completedAt: timestamp("completed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// ============================================
+// Bill Upload Items (individual files in a batch)
+// ============================================
+export const billUploadItems = pgTable("bill_upload_items", {
+  id: serial("id").primaryKey(),
+  batchId: integer("batch_id").notNull().references(() => billUploadBatches.id),
+  fileName: text("file_name").notNull(),
+  fileSize: integer("file_size"),
+  fileType: text("file_type"),
+  status: text("status").default("pending").notNull(), // pending, processing, extracted, review, approved, synced, failed
+  extractedData: jsonb("extracted_data").$type<ExtractedDocumentData>(),
+  vendorId: integer("vendor_id").references(() => vendors.id),
+  vendorBillId: integer("vendor_bill_id").references(() => vendorBills.id),
+  mismatchFlags: jsonb("mismatch_flags").$type<{ gstin?: boolean; name?: boolean; address?: boolean }>().default({}),
+  errorMessage: text("error_message"),
+  reviewNotes: text("review_notes"),
+  reviewedBy: varchar("reviewed_by"),
+  reviewedAt: timestamp("reviewed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -791,6 +872,8 @@ export const insertFinancialStatementSchema = createInsertSchema(financialStatem
 export const insertStatementVersionSchema = createInsertSchema(statementVersions).omit({ id: true, createdAt: true });
 export const insertStatementLineSchema = createInsertSchema(statementLines).omit({ id: true, createdAt: true });
 export const insertStatementPackSchema = createInsertSchema(statementPacks).omit({ id: true, createdAt: true });
+export const insertBillUploadBatchSchema = createInsertSchema(billUploadBatches).omit({ id: true, createdAt: true });
+export const insertBillUploadItemSchema = createInsertSchema(billUploadItems).omit({ id: true, createdAt: true, updatedAt: true });
 
 // Types
 export type Role = typeof roles.$inferSelect;
@@ -871,3 +954,7 @@ export type StatementLine = typeof statementLines.$inferSelect;
 export type InsertStatementLine = z.infer<typeof insertStatementLineSchema>;
 export type StatementPack = typeof statementPacks.$inferSelect;
 export type InsertStatementPack = z.infer<typeof insertStatementPackSchema>;
+export type BillUploadBatch = typeof billUploadBatches.$inferSelect;
+export type InsertBillUploadBatch = z.infer<typeof insertBillUploadBatchSchema>;
+export type BillUploadItem = typeof billUploadItems.$inferSelect;
+export type InsertBillUploadItem = z.infer<typeof insertBillUploadItemSchema>;
