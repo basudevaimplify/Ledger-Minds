@@ -293,7 +293,7 @@ export function ComplianceItemDialog({ open, onOpenChange, item, categories }: C
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      <SelectItem value="">No Category</SelectItem>
+                      <SelectItem value="none">No Category</SelectItem>
                       {categories.map(cat => (
                         <SelectItem key={cat.id} value={cat.id.toString()}>
                           {cat.name}

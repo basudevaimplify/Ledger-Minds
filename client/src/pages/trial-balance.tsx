@@ -73,13 +73,13 @@ export default function TrialBalance() {
           <p className="text-muted-foreground">Summary of all ledger account balances</p>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <Select value={selectedPeriod} onValueChange={setSelectedPeriod}>
+          <Select value={selectedPeriod || "all"} onValueChange={(val) => setSelectedPeriod(val === "all" ? "" : val)}>
             <SelectTrigger className="w-[200px]" data-testid="select-period">
               <Calendar className="h-4 w-4 mr-2" />
               <SelectValue placeholder="All periods" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">All Periods</SelectItem>
+              <SelectItem value="all">All Periods</SelectItem>
               {periods.map((period) => (
                 <SelectItem key={period.id} value={period.id.toString()}>
                   {period.name}

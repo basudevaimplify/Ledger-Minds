@@ -110,12 +110,12 @@ export function ComplianceEvidenceDialog({ open, onOpenChange, item }: Complianc
                 <Paperclip className="h-4 w-4" />
                 Link Document (Optional)
               </Label>
-              <Select value={documentId} onValueChange={setDocumentId}>
+              <Select value={documentId || "none"} onValueChange={(val) => setDocumentId(val === "none" ? "" : val)}>
                 <SelectTrigger data-testid="select-document">
                   <SelectValue placeholder="Select a document to attach" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">No document</SelectItem>
+                  <SelectItem value="none">No document</SelectItem>
                   {documents.map(doc => (
                     <SelectItem key={doc.id} value={doc.id.toString()}>
                       {doc.fileName} ({doc.documentType || "unclassified"})

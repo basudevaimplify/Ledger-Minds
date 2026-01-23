@@ -192,12 +192,12 @@ export default function FinancialStatementsPage() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="periodId">Fiscal Period (Optional)</Label>
-                <Select name="periodId">
+                <Select name="periodId" defaultValue="all">
                   <SelectTrigger data-testid="select-period">
                     <SelectValue placeholder="All periods" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">All Periods</SelectItem>
+                    <SelectItem value="all">All Periods</SelectItem>
                     {periods.map(period => (
                       <SelectItem key={period.id} value={period.id.toString()}>
                         {period.name}
