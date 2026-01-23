@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Plus, FileText, Download, Send, Check, X, DollarSign, Clock, RefreshCw, Mail } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -30,6 +31,10 @@ interface AgingData {
 
 export default function AccountsReceivable() {
   const { toast } = useToast();
+  const { hasPermission } = useAuth();
+  const canCreateInvoices = hasPermission("create_invoices");
+  const canApproveInvoices = hasPermission("approve_invoices");
+  const canCreatePayments = hasPermission("create_payments");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
@@ -220,18 +225,20 @@ export default function AccountsReceivable() {
       { label: "Download PDF", onClick: () => downloadPDF(invoice) },
     ];
 
-    if (invoice.status === "draft") {
+    if (invoice.status === "draft" && canCreateInvoices) {
       actions.push({ label: "Submit for Approval", onClick: () => submitMutation.mutate(invoice.id) });
+    }
+    if (invoice.status === "draft" && canApproveInvoices) {
       actions.push({ label: "Quick Approve", onClick: () => approveMutation.mutate(invoice.id) });
     }
-    if (invoice.status === "pending_approval") {
+    if (invoice.status === "pending_approval" && canApproveInvoices) {
       actions.push({ label: "Approve", onClick: () => approveMutation.mutate(invoice.id) });
       actions.push({ label: "Reject", onClick: () => rejectMutation.mutate(invoice.id), variant: "destructive" });
     }
-    if (invoice.status === "approved") {
+    if (invoice.status === "approved" && canCreateInvoices) {
       actions.push({ label: "Send Invoice", onClick: () => openSendDialog(invoice) });
     }
-    if (invoice.status === "sent" || invoice.status === "partially_paid" || invoice.status === "overdue") {
+    if ((invoice.status === "sent" || invoice.status === "partially_paid" || invoice.status === "overdue") && canCreatePayments) {
       actions.push({ label: "Record Payment", onClick: () => openPaymentDialog(invoice) });
       actions.push({ label: "Generate Follow-up", onClick: () => generateFollowUpMutation.mutate({ id: invoice.id, followUpType: "reminder" }) });
     }
@@ -262,10 +269,12 @@ export default function AccountsReceivable() {
             <Download className="h-4 w-4 mr-2" />
             Export
           </Button>
-          <Button onClick={() => { setSelectedInvoice(null); setDialogOpen(true); }} data-testid="button-new-invoice">
-            <Plus className="h-4 w-4 mr-2" />
-            New Invoice
-          </Button>
+          {canCreateInvoices && (
+            <Button onClick={() => { setSelectedInvoice(null); setDialogOpen(true); }} data-testid="button-new-invoice">
+              <Plus className="h-4 w-4 mr-2" />
+              New Invoice
+            </Button>
+          )}
         </div>
       </div>
 

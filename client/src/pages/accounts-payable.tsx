@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, FileText, Download, Clock, Loader2, CreditCard, Upload } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -54,6 +55,10 @@ interface AgingData {
 
 export default function AccountsPayable() {
   const { toast } = useToast();
+  const { hasPermission } = useAuth();
+  const canCreateBills = hasPermission("create_bills");
+  const canApproveBills = hasPermission("approve_bills");
+  const canCreatePayments = hasPermission("create_payments");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selectedBill, setSelectedBill] = useState<VendorBill | null>(null);
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
@@ -287,13 +292,13 @@ export default function AccountsPayable() {
       { label: "View Details", onClick: () => { setSelectedBill(bill); setDialogOpen(true); } },
     ];
     
-    if (bill.status === "draft") {
+    if (bill.status === "draft" && canApproveBills) {
       actions.push({ label: "Approve", onClick: () => approveMutation.mutate(bill.id) });
     }
-    if (bill.status === "approved") {
+    if (bill.status === "approved" && hasPermission("posting")) {
       actions.push({ label: "Post", onClick: () => postMutation.mutate(bill.id) });
     }
-    if (bill.status === "posted" || bill.status === "partially_paid") {
+    if ((bill.status === "posted" || bill.status === "partially_paid") && canCreatePayments) {
       actions.push({ label: "Record Payment", onClick: () => openPaymentDialog(bill) });
     }
     
@@ -336,18 +341,24 @@ export default function AccountsPayable() {
             <Download className="h-4 w-4 mr-2" />
             Export
           </Button>
-          <Button variant="outline" onClick={openMultiPayDialog} data-testid="button-pay-multiple">
-            <CreditCard className="h-4 w-4 mr-2" />
-            Pay Multiple Bills
-          </Button>
-          <Button variant="outline" onClick={() => setBulkUploadOpen(true)} data-testid="button-bulk-upload">
-            <Upload className="h-4 w-4 mr-2" />
-            Bulk Upload
-          </Button>
-          <Button onClick={() => { setSelectedBill(null); setDialogOpen(true); }} data-testid="button-new-bill">
-            <Plus className="h-4 w-4 mr-2" />
-            New Bill
-          </Button>
+          {canCreatePayments && (
+            <Button variant="outline" onClick={openMultiPayDialog} data-testid="button-pay-multiple">
+              <CreditCard className="h-4 w-4 mr-2" />
+              Pay Multiple Bills
+            </Button>
+          )}
+          {canCreateBills && (
+            <Button variant="outline" onClick={() => setBulkUploadOpen(true)} data-testid="button-bulk-upload">
+              <Upload className="h-4 w-4 mr-2" />
+              Bulk Upload
+            </Button>
+          )}
+          {canCreateBills && (
+            <Button onClick={() => { setSelectedBill(null); setDialogOpen(true); }} data-testid="button-new-bill">
+              <Plus className="h-4 w-4 mr-2" />
+              New Bill
+            </Button>
+          )}
         </div>
       </div>
 

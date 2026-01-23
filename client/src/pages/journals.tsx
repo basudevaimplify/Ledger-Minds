@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Plus, BookOpen, Download, Eye, Send, Check, RotateCcw, Trash2, AlertCircle } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -26,6 +27,10 @@ interface JournalLineInput {
 
 export default function Journals() {
   const { toast } = useToast();
+  const { hasPermission } = useAuth();
+  const canCreateJournals = hasPermission("create_journals");
+  const canApproveJournals = hasPermission("approve_journals");
+  const canPost = hasPermission("posting");
   const [selectedJournal, setSelectedJournal] = useState<JournalHeader | null>(null);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [showViewDialog, setShowViewDialog] = useState(false);
@@ -274,10 +279,12 @@ export default function Journals() {
             <Download className="h-4 w-4 mr-2" />
             Export
           </Button>
-          <Button onClick={() => setShowCreateDialog(true)} data-testid="button-new-journal">
-            <Plus className="h-4 w-4 mr-2" />
-            New Journal
-          </Button>
+          {canCreateJournals && (
+            <Button onClick={() => setShowCreateDialog(true)} data-testid="button-new-journal">
+              <Plus className="h-4 w-4 mr-2" />
+              New Journal
+            </Button>
+          )}
         </div>
       </div>
 
