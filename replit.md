@@ -37,6 +37,16 @@ The platform offers a comprehensive suite of accounting features accessible prim
 - **Background Scheduling**: Node-cron based jobs for tasks like overdue invoice checks, approval reminders, compliance deadline alerts, and automatic reconciliation.
 - **Notification System**: In-app notifications with various types, priority levels, and actions.
 - **Document OCR & Extraction**: Uses GPT-4o vision for OCR (including handwriting and PDFs), AI classification of documents, and structured data extraction from images and PDFs. Supports bulk processing and spreadsheet imports.
+- **Vendor Bill Matching & Bulk Upload**: Complete vendor bill matching capabilities including:
+  - Drag & drop bulk upload of bill documents (images and PDFs)
+  - AI extraction using GPT-4o for vendor details, GSTIN (15-character validation), dates, line items with HSN/SAC codes, and tax breakdown (CGST/SGST/IGST)
+  - Vendor mismatch detection with similarity scoring (name 70% threshold, GSTIN exact match, address 50% threshold)
+  - Ledger mapping suggestions based on description keywords and HSN/SAC codes
+  - India tax compliance fields: GST treatment, place of supply, Self-TDS (with section and rate), RCM
+  - Excel import template with validation and bulk import
+  - Upload tracking with batch management, timestamps, status tracking, and error logs
+  - Review queue for extracted bills before syncing to master data (confirm-before-write pattern)
+  - Database tables: `billUploadBatches` (batch tracking) and `billUploadItems` (individual file processing)
 
 ## External Dependencies
 - **OpenAI GPT-4o**: For AI capabilities (via Replit AI Integrations).
