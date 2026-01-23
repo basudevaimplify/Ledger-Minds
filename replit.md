@@ -67,6 +67,9 @@ The platform offers a comprehensive suite of accounting features accessible prim
   - Monthly MIS snapshot generation and storage
   - Database tables: `externalSyncIntegrations`, `syncLogs`, `bankLedgerAccounts`, `misMonthlySnapshots`
 
+## Documentation
+- **Features by Persona**: See `docs/features-by-persona.md` for a comprehensive list of all platform features organized by user role/persona.
+
 ## External Dependencies
 - **OpenAI GPT-4o**: For AI capabilities (via Replit AI Integrations).
 - **Replit Auth**: For user authentication.
