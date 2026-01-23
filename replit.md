@@ -148,24 +148,38 @@ The central hub for natural-language finance operations with guided conversation
 
 **Capabilities:**
 - **OCR Text Extraction**: Uses GPT-4o vision API to extract text from image documents (JPG, PNG, GIF, WebP, BMP)
+- **PDF OCR**: Extract text from PDF documents using vision API
+- **Handwriting Recognition**: Specialized OCR mode optimized for handwritten/scanned documents with context-aware interpretation
 - **AI Classification**: Automatically classifies documents (invoice, vendor_bill, receipt, bank_statement, purchase_order, contract, other)
 - **Structured Data Extraction**: Extracts key fields (vendor, customer, amounts, dates, invoice numbers) from documents
 - **Combined Processing**: For images, performs OCR and classification in a single vision API call
 
+**Bulk Processing:**
+- **Batch Process All**: Process all pending documents with a single click
+- **Excel/CSV Import**: Parse spreadsheets and bulk import vendor bills or invoices
+- **Column Mapping**: Map spreadsheet columns to system fields before import
+- **Auto-Create Records**: Automatically create vendors/customers if they don't exist
+
 **Supported File Types:**
 - Images: image/jpeg, image/png, image/gif, image/webp, image/bmp
-- Text: text/csv, text/plain
+- PDFs: application/pdf
+- Spreadsheets: text/csv, application/vnd.ms-excel, .xlsx
 
 **API Endpoints:**
-- POST /api/documents/:id/ocr - Standalone OCR extraction for image documents
-  - Returns: { success, ocrResult: { extractedText, confidence, language, pageCount }, message }
+- POST /api/documents/:id/ocr - Standard OCR for image documents
+- POST /api/documents/:id/ocr-handwriting - Handwriting-optimized OCR
+- POST /api/documents/:id/ocr-pdf - PDF text extraction
+- POST /api/documents/:id/parse-spreadsheet - Parse Excel/CSV for bulk import preview
+- POST /api/documents/:id/bulk-import - Execute bulk import from spreadsheet
+- POST /api/documents/batch-process - Process all pending documents
 - POST /api/documents/:id/process - Full AI processing (classification + extraction)
-  - For images: uses GPT-4o vision API
-  - Returns: { document, processingResult: { classification, extraction, overallConfidence, recommendedAction } }
 
 **UI Features:**
-- "Extract Text (OCR)" button for image documents
-- "Classify with AI" button for pending documents
+- "Process All Pending" button with progress indicator
+- OCR button for image documents (standard mode)
+- Handwriting button for scanned/handwritten documents
+- PDF OCR button for PDF files
+- Bulk Import button with column mapping dialog for spreadsheets
 - Extracted text display with confidence badge
 - Structured data preview with JSON view
 

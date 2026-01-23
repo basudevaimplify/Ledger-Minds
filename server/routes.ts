@@ -3357,6 +3357,324 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
+  // Handwriting-optimized OCR endpoint
+  app.post("/api/documents/:id/ocr-handwriting", isAuthenticated, requireAnyPermission("create_bills", "create_invoices", "config"), async (req: Request, res: Response) => {
+    try {
+      const doc = await storage.getDocumentById(parseInt(req.params.id));
+      if (!doc) {
+        return res.status(404).json({ message: "Document not found" });
+      }
+
+      const docAccessRoles = doc.accessRoles || [];
+      if (docAccessRoles.length > 0 && !checkDocumentAccess(docAccessRoles, req.session.roleName || null)) {
+        return res.status(403).json({ message: "Access denied: insufficient document permissions" });
+      }
+
+      if (!doc.filePath || !fs.existsSync(doc.filePath)) {
+        return res.status(400).json({ message: "Document file not found" });
+      }
+
+      const { performHandwritingOCR, isImageFile } = await import("./document-processor");
+      
+      if (!isImageFile(doc.fileName)) {
+        return res.status(400).json({ message: "Handwriting OCR is only available for image files" });
+      }
+
+      const fileBuffer = fs.readFileSync(doc.filePath);
+      const ocrResult = await performHandwritingOCR(doc.fileName, doc.filePath, fileBuffer);
+
+      const currentExtractedData = (doc.extractedData || {}) as any;
+      const updatedExtractedData = {
+        ...currentExtractedData,
+        rawText: ocrResult.extractedText,
+        ocrConfidence: ocrResult.confidence,
+        ocrLanguage: ocrResult.language,
+        isHandwritten: ocrResult.isHandwritten,
+        ocrMode: "handwriting",
+      };
+
+      await storage.updateDocument(doc.id, {
+        extractedData: updatedExtractedData,
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "ocr_handwriting",
+        entityType: "document",
+        entityId: doc.id,
+        newValue: { textLength: ocrResult.extractedText.length, isHandwritten: ocrResult.isHandwritten },
+      });
+
+      res.json({
+        success: true,
+        ocrResult,
+        message: `Extracted ${ocrResult.extractedText.length} characters (handwriting mode) with ${ocrResult.confidence}% confidence`,
+      });
+    } catch (error: any) {
+      console.error("Handwriting OCR error:", error);
+      res.status(500).json({ message: error.message || "Handwriting OCR processing failed" });
+    }
+  });
+
+  // PDF OCR endpoint
+  app.post("/api/documents/:id/ocr-pdf", isAuthenticated, requireAnyPermission("create_bills", "create_invoices", "config"), async (req: Request, res: Response) => {
+    try {
+      const doc = await storage.getDocumentById(parseInt(req.params.id));
+      if (!doc) {
+        return res.status(404).json({ message: "Document not found" });
+      }
+
+      const docAccessRoles = doc.accessRoles || [];
+      if (docAccessRoles.length > 0 && !checkDocumentAccess(docAccessRoles, req.session.roleName || null)) {
+        return res.status(403).json({ message: "Access denied: insufficient document permissions" });
+      }
+
+      if (!doc.filePath || !fs.existsSync(doc.filePath)) {
+        return res.status(400).json({ message: "Document file not found" });
+      }
+
+      if (doc.fileType !== "application/pdf") {
+        return res.status(400).json({ message: "PDF OCR is only available for PDF files" });
+      }
+
+      const { performPdfOCR } = await import("./document-processor");
+      const ocrResult = await performPdfOCR(doc.filePath);
+
+      const currentExtractedData = (doc.extractedData || {}) as any;
+      const updatedExtractedData = {
+        ...currentExtractedData,
+        rawText: ocrResult.extractedText,
+        ocrConfidence: ocrResult.confidence,
+        ocrLanguage: ocrResult.language,
+        pageCount: ocrResult.pageCount,
+        pageTexts: ocrResult.pageTexts,
+        ocrMode: "pdf",
+      };
+
+      await storage.updateDocument(doc.id, {
+        extractedData: updatedExtractedData,
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "ocr_pdf",
+        entityType: "document",
+        entityId: doc.id,
+        newValue: { textLength: ocrResult.extractedText.length, pageCount: ocrResult.pageCount },
+      });
+
+      res.json({
+        success: true,
+        ocrResult,
+        message: `Extracted ${ocrResult.extractedText.length} characters from ${ocrResult.pageCount} pages with ${ocrResult.confidence}% confidence`,
+      });
+    } catch (error: any) {
+      console.error("PDF OCR error:", error);
+      res.status(500).json({ message: error.message || "PDF OCR processing failed" });
+    }
+  });
+
+  // Parse spreadsheet for bulk import preview
+  app.post("/api/documents/:id/parse-spreadsheet", isAuthenticated, requireAnyPermission("create_bills", "create_invoices", "config"), async (req: Request, res: Response) => {
+    try {
+      const doc = await storage.getDocumentById(parseInt(req.params.id));
+      if (!doc) {
+        return res.status(404).json({ message: "Document not found" });
+      }
+
+      const docAccessRoles = doc.accessRoles || [];
+      if (docAccessRoles.length > 0 && !checkDocumentAccess(docAccessRoles, req.session.roleName || null)) {
+        return res.status(403).json({ message: "Access denied: insufficient document permissions" });
+      }
+
+      if (!doc.filePath || !fs.existsSync(doc.filePath)) {
+        return res.status(400).json({ message: "Document file not found" });
+      }
+
+      const { parseSpreadsheet, isSpreadsheetFile } = await import("./document-processor");
+      
+      if (!isSpreadsheetFile(doc.fileName)) {
+        return res.status(400).json({ message: "Spreadsheet parsing is only available for Excel (.xlsx, .xls) and CSV files" });
+      }
+
+      const parseResult = await parseSpreadsheet(doc.fileName, doc.filePath);
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "parse_spreadsheet",
+        entityType: "document",
+        entityId: doc.id,
+        newValue: { totalRows: parseResult.totalRows, validRows: parseResult.validRows },
+      });
+
+      res.json({
+        success: true,
+        parseResult,
+        message: `Parsed ${parseResult.totalRows} rows (${parseResult.validRows} valid for import)`,
+      });
+    } catch (error: any) {
+      console.error("Spreadsheet parse error:", error);
+      res.status(500).json({ message: error.message || "Spreadsheet parsing failed" });
+    }
+  });
+
+  // Bulk import from spreadsheet
+  app.post("/api/documents/:id/bulk-import", isAuthenticated, requireAnyPermission("create_bills", "create_invoices"), async (req: Request, res: Response) => {
+    try {
+      const doc = await storage.getDocumentById(parseInt(req.params.id));
+      if (!doc) {
+        return res.status(404).json({ message: "Document not found" });
+      }
+
+      const docAccessRoles = doc.accessRoles || [];
+      if (docAccessRoles.length > 0 && !checkDocumentAccess(docAccessRoles, req.session.roleName || null)) {
+        return res.status(403).json({ message: "Access denied: insufficient document permissions" });
+      }
+
+      if (!doc.filePath || !fs.existsSync(doc.filePath)) {
+        return res.status(400).json({ message: "Document file not found" });
+      }
+
+      const { columnMapping, targetType } = req.body;
+      if (!columnMapping || !targetType) {
+        return res.status(400).json({ message: "Column mapping and target type are required" });
+      }
+
+      if (!["vendor_bill", "invoice"].includes(targetType)) {
+        return res.status(400).json({ message: "Target type must be 'vendor_bill' or 'invoice'" });
+      }
+
+      const { parseSpreadsheet, bulkImportFromSpreadsheet, isSpreadsheetFile } = await import("./document-processor");
+      
+      if (!isSpreadsheetFile(doc.fileName)) {
+        return res.status(400).json({ message: "Bulk import is only available for Excel and CSV files" });
+      }
+
+      const parseResult = await parseSpreadsheet(doc.fileName, doc.filePath);
+      const importResult = await bulkImportFromSpreadsheet(
+        parseResult,
+        columnMapping,
+        targetType,
+        req.session.userId!
+      );
+
+      await storage.updateDocument(doc.id, {
+        status: importResult.success ? "reviewed" : "exception",
+        extractedData: {
+          ...((doc.extractedData || {}) as any),
+          bulkImportResult: {
+            importedAt: new Date().toISOString(),
+            totalRows: importResult.totalRows,
+            imported: importResult.imported,
+            failed: importResult.failed,
+            targetType,
+          },
+        },
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "bulk_import",
+        entityType: "document",
+        entityId: doc.id,
+        newValue: {
+          targetType,
+          totalRows: importResult.totalRows,
+          imported: importResult.imported,
+          failed: importResult.failed,
+          createdRecords: importResult.createdRecords,
+        },
+      });
+
+      res.json({
+        success: importResult.success,
+        result: importResult,
+        message: `Imported ${importResult.imported}/${importResult.totalRows} records${importResult.failed > 0 ? ` (${importResult.failed} failed)` : ""}`,
+      });
+    } catch (error: any) {
+      console.error("Bulk import error:", error);
+      res.status(500).json({ message: error.message || "Bulk import failed" });
+    }
+  });
+
+  // Batch process all pending documents
+  app.post("/api/documents/batch-process", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      const docs = await storage.getDocuments();
+      const pendingDocs = docs.filter(d => d.status === "pending");
+      
+      if (pendingDocs.length === 0) {
+        return res.json({ success: true, processed: 0, message: "No pending documents to process" });
+      }
+
+      const { processDocument, isImageFile, isSpreadsheetFile } = await import("./document-processor");
+      const results: { id: number; fileName: string; success: boolean; error?: string }[] = [];
+
+      for (const doc of pendingDocs) {
+        try {
+          let fileContent = "";
+          let fileBuffer: Buffer | undefined;
+
+          if (doc.filePath && fs.existsSync(doc.filePath)) {
+            fileBuffer = fs.readFileSync(doc.filePath);
+            
+            if (doc.fileType === "text/csv" || doc.fileType?.includes("text")) {
+              fileContent = fileBuffer.toString("utf-8");
+            } else if (doc.fileType?.startsWith("image/")) {
+              fileContent = `[Image file: ${doc.fileName}]`;
+            } else if (doc.fileType === "application/pdf") {
+              fileContent = `[PDF file: ${doc.fileName}]`;
+            } else {
+              fileContent = `[Binary file: ${doc.fileName}]`;
+            }
+          } else {
+            fileContent = `[File not accessible: ${doc.fileName}]`;
+          }
+
+          const result = await processDocument(doc.fileName, fileContent, fileBuffer, doc.filePath || undefined);
+          
+          await storage.updateDocument(doc.id, {
+            documentType: result.classification.documentType,
+            status: result.recommendedAction === "exception" ? "exception" : "classified",
+            extractedData: result.extraction.data,
+            classificationConfidence: result.classification.confidence,
+            extractionConfidence: result.extraction.confidence,
+            confidenceScore: result.overallConfidence,
+          });
+
+          results.push({ id: doc.id, fileName: doc.fileName, success: true });
+        } catch (error: any) {
+          results.push({ id: doc.id, fileName: doc.fileName, success: false, error: error.message });
+        }
+      }
+
+      const successCount = results.filter(r => r.success).length;
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "batch_process_documents",
+        entityType: "document",
+        newValue: {
+          totalProcessed: pendingDocs.length,
+          successCount,
+          failedCount: pendingDocs.length - successCount,
+        },
+      });
+
+      res.json({
+        success: true,
+        processed: pendingDocs.length,
+        successful: successCount,
+        failed: pendingDocs.length - successCount,
+        results,
+        message: `Processed ${successCount}/${pendingDocs.length} documents successfully`,
+      });
+    } catch (error: any) {
+      console.error("Batch process error:", error);
+      res.status(500).json({ message: error.message || "Batch processing failed" });
+    }
+  });
+
   app.post("/api/documents/:id/review", isAuthenticated, requirePermission("review"), async (req: Request, res: Response) => {
     const doc = await storage.getDocumentById(parseInt(req.params.id));
     if (!doc) {

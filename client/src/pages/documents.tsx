@@ -17,6 +17,11 @@ import {
   Sparkles,
   ScanText,
   FileImage,
+  FileSpreadsheet,
+  PenTool,
+  Play,
+  Layers,
+  FileType,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -102,6 +107,11 @@ export default function Documents() {
   const [showLinkDialog, setShowLinkDialog] = useState(false);
   const [linkEntityType, setLinkEntityType] = useState<string>("");
   const [linkEntityId, setLinkEntityId] = useState<string>("");
+  const [showBulkImportDialog, setShowBulkImportDialog] = useState(false);
+  const [bulkImportParseResult, setBulkImportParseResult] = useState<any>(null);
+  const [bulkImportMapping, setBulkImportMapping] = useState<Record<string, string>>({});
+  const [bulkImportType, setBulkImportType] = useState<string>("vendor_bill");
+  const [batchProgress, setBatchProgress] = useState<{ processing: boolean; current: number; total: number } | null>(null);
 
   const { data: documents = [], isLoading } = useQuery<Document[]>({
     queryKey: ["/api/documents"],
@@ -225,6 +235,138 @@ export default function Documents() {
     return doc.fileType && imageTypes.includes(doc.fileType);
   };
 
+  const isPdfDocument = (doc: Document) => {
+    return doc.fileType === "application/pdf";
+  };
+
+  const isSpreadsheetDocument = (doc: Document) => {
+    const spreadsheetTypes = ["text/csv", "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
+    return doc.fileType && spreadsheetTypes.includes(doc.fileType);
+  };
+
+  // Handwriting OCR mutation
+  const handwritingOcrMutation = useMutation({
+    mutationFn: async (docId: number) => {
+      const res = await apiRequest("POST", `/api/documents/${docId}/ocr-handwriting`);
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/documents"] });
+      toast({
+        title: "Handwriting OCR Complete",
+        description: `Extracted ${data.ocrResult?.extractedText?.length || 0} characters${data.ocrResult?.isHandwritten ? " (handwritten content detected)" : ""}`,
+      });
+      if (selectedDocument) {
+        setSelectedDocument({
+          ...selectedDocument,
+          extractedData: {
+            ...(selectedDocument.extractedData || {}),
+            rawText: data.ocrResult?.extractedText,
+            ocrConfidence: data.ocrResult?.confidence,
+            isHandwritten: data.ocrResult?.isHandwritten,
+            ocrMode: "handwriting",
+          } as any,
+        });
+      }
+    },
+    onError: (error: Error) => {
+      toast({ title: "Handwriting OCR failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  // PDF OCR mutation
+  const pdfOcrMutation = useMutation({
+    mutationFn: async (docId: number) => {
+      const res = await apiRequest("POST", `/api/documents/${docId}/ocr-pdf`);
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/documents"] });
+      toast({
+        title: "PDF OCR Complete",
+        description: `Extracted text from ${data.ocrResult?.pageCount || 1} pages with ${data.ocrResult?.confidence}% confidence`,
+      });
+      if (selectedDocument) {
+        setSelectedDocument({
+          ...selectedDocument,
+          extractedData: {
+            ...(selectedDocument.extractedData || {}),
+            rawText: data.ocrResult?.extractedText,
+            ocrConfidence: data.ocrResult?.confidence,
+            pageCount: data.ocrResult?.pageCount,
+            ocrMode: "pdf",
+          } as any,
+        });
+      }
+    },
+    onError: (error: Error) => {
+      toast({ title: "PDF OCR failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  // Spreadsheet parse mutation
+  const parseSpreadsheetMutation = useMutation({
+    mutationFn: async (docId: number) => {
+      const res = await apiRequest("POST", `/api/documents/${docId}/parse-spreadsheet`);
+      return res.json();
+    },
+    onSuccess: (data) => {
+      setBulkImportParseResult(data.parseResult);
+      setBulkImportMapping(data.parseResult?.suggestedMapping || {});
+      setShowBulkImportDialog(true);
+      toast({
+        title: "Spreadsheet Parsed",
+        description: `Found ${data.parseResult?.totalRows || 0} rows (${data.parseResult?.validRows || 0} valid for import)`,
+      });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Spreadsheet parsing failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  // Bulk import mutation
+  const bulkImportMutation = useMutation({
+    mutationFn: async ({ docId, columnMapping, targetType }: { docId: number; columnMapping: Record<string, string>; targetType: string }) => {
+      const res = await apiRequest("POST", `/api/documents/${docId}/bulk-import`, { columnMapping, targetType });
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/documents"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/vendor-bills"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
+      setShowBulkImportDialog(false);
+      setBulkImportParseResult(null);
+      toast({
+        title: "Bulk Import Complete",
+        description: data.message,
+      });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Bulk import failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  // Batch process all pending documents
+  const batchProcessMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/documents/batch-process");
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/documents"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/documents/stats"] });
+      setBatchProgress(null);
+      toast({
+        title: "Batch Processing Complete",
+        description: data.message,
+      });
+    },
+    onError: (error: Error) => {
+      setBatchProgress(null);
+      toast({ title: "Batch processing failed", description: error.message, variant: "destructive" });
+    },
+  });
+
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
@@ -329,11 +471,30 @@ export default function Documents() {
 
   return (
     <div className="p-6 space-y-6" data-testid="page-documents">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-semibold">Document Inbox</h1>
           <p className="text-muted-foreground">Upload, classify, and link source documents</p>
         </div>
+        {docStats.pending > 0 && (
+          <Button
+            onClick={() => batchProcessMutation.mutate()}
+            disabled={batchProcessMutation.isPending}
+            data-testid="button-batch-process"
+          >
+            {batchProcessMutation.isPending ? (
+              <>
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                Processing {docStats.pending} documents...
+              </>
+            ) : (
+              <>
+                <Layers className="h-4 w-4 mr-2" />
+                Process All Pending ({docStats.pending})
+              </>
+            )}
+          </Button>
+        )}
       </div>
 
       <div 
@@ -605,21 +766,81 @@ export default function Documents() {
               </Button>
             )}
             {selectedDocument && isImageDocument(selectedDocument) && (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() => ocrMutation.mutate(selectedDocument.id)}
+                  disabled={ocrMutation.isPending}
+                  data-testid="button-ocr"
+                >
+                  {ocrMutation.isPending ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Extracting...
+                    </>
+                  ) : (
+                    <>
+                      <ScanText className="h-4 w-4 mr-2" />
+                      OCR
+                    </>
+                  )}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => handwritingOcrMutation.mutate(selectedDocument.id)}
+                  disabled={handwritingOcrMutation.isPending}
+                  data-testid="button-ocr-handwriting"
+                >
+                  {handwritingOcrMutation.isPending ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Reading...
+                    </>
+                  ) : (
+                    <>
+                      <PenTool className="h-4 w-4 mr-2" />
+                      Handwriting
+                    </>
+                  )}
+                </Button>
+              </>
+            )}
+            {selectedDocument && isPdfDocument(selectedDocument) && (
               <Button
                 variant="outline"
-                onClick={() => ocrMutation.mutate(selectedDocument.id)}
-                disabled={ocrMutation.isPending}
-                data-testid="button-ocr"
+                onClick={() => pdfOcrMutation.mutate(selectedDocument.id)}
+                disabled={pdfOcrMutation.isPending}
+                data-testid="button-ocr-pdf"
               >
-                {ocrMutation.isPending ? (
+                {pdfOcrMutation.isPending ? (
                   <>
                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                    Extracting Text...
+                    Extracting...
                   </>
                 ) : (
                   <>
-                    <ScanText className="h-4 w-4 mr-2" />
-                    Extract Text (OCR)
+                    <FileType className="h-4 w-4 mr-2" />
+                    PDF OCR
+                  </>
+                )}
+              </Button>
+            )}
+            {selectedDocument && isSpreadsheetDocument(selectedDocument) && (
+              <Button
+                variant="outline"
+                onClick={() => parseSpreadsheetMutation.mutate(selectedDocument.id)}
+                disabled={parseSpreadsheetMutation.isPending}
+                data-testid="button-parse-spreadsheet"
+              >
+                {parseSpreadsheetMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Parsing...
+                  </>
+                ) : (
+                  <>
+                    <FileSpreadsheet className="h-4 w-4 mr-2" />
+                    Bulk Import
                   </>
                 )}
               </Button>
@@ -701,6 +922,146 @@ export default function Documents() {
                 <>
                   <LinkIcon className="h-4 w-4 mr-2" />
                   Link Document
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showBulkImportDialog} onOpenChange={(open) => {
+        setShowBulkImportDialog(open);
+        if (!open) {
+          setBulkImportParseResult(null);
+          setBulkImportMapping({});
+        }
+      }}>
+        <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Bulk Import from Spreadsheet</DialogTitle>
+            <DialogDescription>
+              Map columns to fields and import records
+            </DialogDescription>
+          </DialogHeader>
+          
+          {bulkImportParseResult && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4 text-sm">
+                <div>
+                  <span className="text-muted-foreground">Total Rows:</span>{" "}
+                  <span className="font-medium">{bulkImportParseResult.totalRows}</span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Valid for Import:</span>{" "}
+                  <span className="font-medium">{bulkImportParseResult.validRows}</span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Detected Columns:</span>{" "}
+                  <span className="font-medium">{bulkImportParseResult.detectedColumns?.length || 0}</span>
+                </div>
+              </div>
+
+              <div>
+                <Label>Import As</Label>
+                <Select value={bulkImportType} onValueChange={setBulkImportType}>
+                  <SelectTrigger data-testid="select-import-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="vendor_bill">Vendor Bills</SelectItem>
+                    <SelectItem value="invoice">Customer Invoices</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div>
+                <Label className="mb-2 block">Column Mapping</Label>
+                <div className="space-y-2 max-h-48 overflow-y-auto border rounded p-2">
+                  {bulkImportParseResult.detectedColumns?.map((col: string) => (
+                    <div key={col} className="flex items-center gap-2">
+                      <span className="w-32 text-sm truncate font-mono">{col}</span>
+                      <span className="text-muted-foreground">→</span>
+                      <Select 
+                        value={bulkImportMapping[col] || "skip"} 
+                        onValueChange={(val) => setBulkImportMapping(prev => ({ ...prev, [col]: val }))}
+                      >
+                        <SelectTrigger className="flex-1" data-testid={`select-mapping-${col}`}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="skip">Skip</SelectItem>
+                          <SelectItem value="vendorName">Vendor Name</SelectItem>
+                          <SelectItem value="customerName">Customer Name</SelectItem>
+                          <SelectItem value="invoiceNumber">Invoice Number</SelectItem>
+                          <SelectItem value="amount">Amount</SelectItem>
+                          <SelectItem value="date">Date</SelectItem>
+                          <SelectItem value="dueDate">Due Date</SelectItem>
+                          <SelectItem value="description">Description</SelectItem>
+                          <SelectItem value="email">Email</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-muted p-3 rounded text-sm">
+                <p className="font-medium mb-1">Preview (first 3 rows):</p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr>
+                        {bulkImportParseResult.detectedColumns?.slice(0, 5).map((col: string) => (
+                          <th key={col} className="text-left p-1 border-b">{col}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bulkImportParseResult.rows?.slice(0, 3).map((row: any) => (
+                        <tr key={row.rowNumber}>
+                          {bulkImportParseResult.detectedColumns?.slice(0, 5).map((col: string) => (
+                            <td key={col} className="p-1 border-b truncate max-w-[100px]">
+                              {String(row.data[col] || "")}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowBulkImportDialog(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                if (selectedDocument && bulkImportParseResult) {
+                  const mapping = Object.fromEntries(
+                    Object.entries(bulkImportMapping).filter(([_, v]) => v !== "skip")
+                  );
+                  bulkImportMutation.mutate({
+                    docId: selectedDocument.id,
+                    columnMapping: mapping,
+                    targetType: bulkImportType,
+                  });
+                }
+              }}
+              disabled={bulkImportMutation.isPending || Object.values(bulkImportMapping).filter(v => v !== "skip").length === 0}
+              data-testid="button-confirm-import"
+            >
+              {bulkImportMutation.isPending ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  Importing...
+                </>
+              ) : (
+                <>
+                  <FileSpreadsheet className="h-4 w-4 mr-2" />
+                  Import {bulkImportParseResult?.validRows || 0} Records
                 </>
               )}
             </Button>

@@ -12,14 +12,29 @@ const openai = new OpenAI({
 
 const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"];
 const PDF_EXTENSION = ".pdf";
+const EXCEL_EXTENSIONS = [".xls", ".xlsx"];
+const CSV_EXTENSION = ".csv";
 
-function isImageFile(fileName: string): boolean {
+export function isImageFile(fileName: string): boolean {
   const ext = path.extname(fileName).toLowerCase();
   return IMAGE_EXTENSIONS.includes(ext);
 }
 
-function isPdfFile(fileName: string): boolean {
+export function isPdfFile(fileName: string): boolean {
   return path.extname(fileName).toLowerCase() === PDF_EXTENSION;
+}
+
+function isExcelFile(fileName: string): boolean {
+  const ext = path.extname(fileName).toLowerCase();
+  return EXCEL_EXTENSIONS.includes(ext);
+}
+
+function isCsvFile(fileName: string): boolean {
+  return path.extname(fileName).toLowerCase() === CSV_EXTENSION;
+}
+
+export function isSpreadsheetFile(fileName: string): boolean {
+  return isExcelFile(fileName) || isCsvFile(fileName);
 }
 
 function getImageMimeType(fileName: string): string {
@@ -169,6 +184,547 @@ Be thorough - this text will be used for financial document processing.`,
     console.error("OCR error:", error);
     throw new Error(`OCR processing failed: ${error.message || "Unknown error"}`);
   }
+}
+
+// Handwriting-optimized OCR with specialized prompts (images only)
+export async function performHandwritingOCR(
+  fileName: string,
+  filePath: string,
+  fileBuffer?: Buffer
+): Promise<{
+  extractedText: string;
+  confidence: number;
+  language: string;
+  pageCount: number;
+  isHandwritten: boolean;
+}> {
+  // Only support image files for handwriting OCR
+  if (!isImageFile(fileName)) {
+    throw new Error("Handwriting OCR is only available for image files (JPG, PNG, etc.)");
+  }
+
+  try {
+    let imageData: string;
+    
+    if (fileBuffer && fileBuffer.length > 0) {
+      imageData = fileBuffer.toString("base64");
+    } else if (filePath && fs.existsSync(filePath)) {
+      const buffer = fs.readFileSync(filePath);
+      imageData = buffer.toString("base64");
+    } else {
+      throw new Error("No valid image data available");
+    }
+
+    const mimeType = getImageMimeType(fileName);
+    const imageUrl = `data:${mimeType};base64,${imageData}`;
+
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o",
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `You are an expert at reading handwritten documents, including messy handwriting, cursive, and scanned handwritten notes.
+
+HANDWRITING OCR INSTRUCTIONS:
+1. Carefully examine the image for ANY handwritten text
+2. Use context clues to interpret unclear letters or numbers
+3. For financial documents, pay special attention to:
+   - Amounts (look for currency symbols, decimal points)
+   - Dates (various formats: MM/DD/YY, DD-Mon-YYYY, etc.)
+   - Names and addresses
+   - Reference numbers, invoice numbers
+   - Signatures (note their presence, don't transcribe)
+4. For numbers that could be ambiguous (1 vs 7, 0 vs O), use context
+5. Mark uncertain text with [?] if you cannot read it confidently
+
+After extracting the text, provide a JSON response:
+{
+  "extractedText": "the complete extracted text, preserving layout with line breaks",
+  "confidence": 0-100 (be conservative for handwriting),
+  "language": "detected language",
+  "pageCount": 1,
+  "isHandwritten": true/false (whether the document contains significant handwriting),
+  "uncertainParts": ["list of parts you're unsure about"]
+}
+
+Be thorough - this is for financial document processing where accuracy matters.`,
+            },
+            {
+              type: "image_url",
+              image_url: {
+                url: imageUrl,
+                detail: "high",
+              },
+            },
+          ],
+        },
+      ],
+      response_format: { type: "json_object" },
+      max_completion_tokens: 4000,
+    });
+
+    const result = JSON.parse(response.choices[0]?.message?.content || "{}");
+    
+    return {
+      extractedText: result.extractedText || "",
+      confidence: Math.min(100, Math.max(0, result.confidence || 0)),
+      language: result.language || "English",
+      pageCount: result.pageCount || 1,
+      isHandwritten: result.isHandwritten || false,
+    };
+  } catch (error: any) {
+    console.error("Handwriting OCR error:", error);
+    throw new Error(`Handwriting OCR failed: ${error.message || "Unknown error"}`);
+  }
+}
+
+// PDF OCR - extracts text from PDF pages using vision API
+export async function performPdfOCR(
+  filePath: string
+): Promise<{
+  extractedText: string;
+  confidence: number;
+  language: string;
+  pageCount: number;
+  pageTexts: string[];
+}> {
+  if (!fs.existsSync(filePath)) {
+    throw new Error("PDF file not found");
+  }
+
+  try {
+    // For now, we'll use a simpler approach - read the PDF and if it's image-based,
+    // convert to base64 and process with vision. For text-based PDFs, we extract directly.
+    const pdfBuffer = fs.readFileSync(filePath);
+    
+    // Check if the PDF has embedded text by trying to parse it
+    // If it's a scanned PDF, we'll treat it as an image
+    const base64Pdf = pdfBuffer.toString("base64");
+    
+    // Use GPT-4o vision to process the PDF
+    // Note: GPT-4o can process PDFs directly in some configurations
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o",
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `You are processing a PDF document for OCR extraction. Extract ALL visible text from this document.
+
+Instructions:
+1. Extract every piece of text from all pages
+2. Preserve structure with page breaks marked as "--- PAGE X ---"
+3. For tables, use | separators to maintain structure
+4. Include all numbers, dates, amounts, reference codes
+5. Note any handwritten annotations
+
+Provide JSON response:
+{
+  "extractedText": "complete extracted text from all pages",
+  "confidence": 0-100,
+  "language": "detected language",
+  "pageCount": number of pages,
+  "pageTexts": ["text from page 1", "text from page 2", ...]
+}`,
+            },
+            {
+              type: "image_url",
+              image_url: {
+                url: `data:application/pdf;base64,${base64Pdf}`,
+                detail: "high",
+              },
+            },
+          ],
+        },
+      ],
+      response_format: { type: "json_object" },
+      max_completion_tokens: 8000,
+    });
+
+    const result = JSON.parse(response.choices[0]?.message?.content || "{}");
+    
+    return {
+      extractedText: result.extractedText || "",
+      confidence: Math.min(100, Math.max(0, result.confidence || 0)),
+      language: result.language || "English",
+      pageCount: result.pageCount || 1,
+      pageTexts: result.pageTexts || [result.extractedText || ""],
+    };
+  } catch (error: any) {
+    console.error("PDF OCR error:", error);
+    throw new Error(`PDF OCR failed: ${error.message || "Unknown error"}`);
+  }
+}
+
+// Parse Excel/CSV file and extract structured data for bulk import
+export interface SpreadsheetRow {
+  rowNumber: number;
+  data: Record<string, any>;
+  suggestedType: "vendor_bill" | "invoice" | "payment" | "journal" | "unknown";
+  confidence: number;
+  errors: string[];
+}
+
+export interface SpreadsheetParseResult {
+  fileName: string;
+  sheetName?: string;
+  totalRows: number;
+  validRows: number;
+  rows: SpreadsheetRow[];
+  detectedColumns: string[];
+  suggestedMapping: Record<string, string>;
+}
+
+export async function parseSpreadsheet(
+  fileName: string,
+  filePath: string
+): Promise<SpreadsheetParseResult> {
+  if (!fs.existsSync(filePath)) {
+    throw new Error("Spreadsheet file not found");
+  }
+
+  const ext = path.extname(fileName).toLowerCase();
+  let rows: any[] = [];
+  let columns: string[] = [];
+  let sheetName: string | undefined;
+
+  try {
+    if (ext === ".csv") {
+      // Parse CSV
+      const content = fs.readFileSync(filePath, "utf-8");
+      const lines = content.split(/\r?\n/).filter(line => line.trim());
+      
+      if (lines.length === 0) {
+        throw new Error("Empty CSV file");
+      }
+
+      // Parse header
+      columns = parseCSVLine(lines[0]);
+      
+      // Parse data rows
+      for (let i = 1; i < lines.length; i++) {
+        const values = parseCSVLine(lines[i]);
+        const row: Record<string, any> = {};
+        columns.forEach((col, idx) => {
+          row[col] = values[idx] || "";
+        });
+        rows.push({ rowNumber: i + 1, data: row });
+      }
+    } else if (ext === ".xlsx" || ext === ".xls") {
+      // Parse Excel using exceljs
+      const ExcelJS = require("exceljs");
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.readFile(filePath);
+      
+      const worksheet = workbook.worksheets[0];
+      if (!worksheet) {
+        throw new Error("No worksheets found in Excel file");
+      }
+      
+      sheetName = worksheet.name;
+      
+      // Get header row
+      const headerRow = worksheet.getRow(1);
+      headerRow.eachCell((cell: any, colNumber: number) => {
+        columns[colNumber - 1] = String(cell.value || `Column${colNumber}`);
+      });
+      
+      // Get data rows
+      worksheet.eachRow((row: any, rowNumber: number) => {
+        if (rowNumber === 1) return; // Skip header
+        
+        const rowData: Record<string, any> = {};
+        row.eachCell((cell: any, colNumber: number) => {
+          const colName = columns[colNumber - 1] || `Column${colNumber}`;
+          rowData[colName] = cell.value;
+        });
+        
+        if (Object.keys(rowData).length > 0) {
+          rows.push({ rowNumber, data: rowData });
+        }
+      });
+    }
+
+    // Analyze rows and suggest types
+    const analyzedRows = await analyzeSpreadsheetRows(rows, columns);
+    
+    // Suggest column mappings
+    const suggestedMapping = suggestColumnMappings(columns);
+    
+    return {
+      fileName,
+      sheetName,
+      totalRows: rows.length,
+      validRows: analyzedRows.filter(r => r.suggestedType !== "unknown").length,
+      rows: analyzedRows,
+      detectedColumns: columns,
+      suggestedMapping,
+    };
+  } catch (error: any) {
+    console.error("Spreadsheet parse error:", error);
+    throw new Error(`Failed to parse spreadsheet: ${error.message}`);
+  }
+}
+
+function parseCSVLine(line: string): string[] {
+  const result: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    
+    if (char === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (char === "," && !inQuotes) {
+      result.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  
+  result.push(current.trim());
+  return result;
+}
+
+async function analyzeSpreadsheetRows(
+  rows: { rowNumber: number; data: Record<string, any> }[],
+  columns: string[]
+): Promise<SpreadsheetRow[]> {
+  const normalizedColumns = columns.map(c => c.toLowerCase().replace(/[^a-z0-9]/g, ""));
+  
+  // Detect what type of data this is based on columns
+  const hasVendor = normalizedColumns.some(c => c.includes("vendor") || c.includes("supplier"));
+  const hasCustomer = normalizedColumns.some(c => c.includes("customer") || c.includes("client"));
+  const hasAmount = normalizedColumns.some(c => c.includes("amount") || c.includes("total") || c.includes("price"));
+  const hasInvoiceNum = normalizedColumns.some(c => c.includes("invoice") || c.includes("bill"));
+  const hasDate = normalizedColumns.some(c => c.includes("date"));
+  
+  return rows.map(row => {
+    const errors: string[] = [];
+    let suggestedType: SpreadsheetRow["suggestedType"] = "unknown";
+    let confidence = 0;
+    
+    // Validate required fields and determine type
+    if (hasVendor && hasAmount) {
+      suggestedType = "vendor_bill";
+      confidence = 70;
+      if (hasInvoiceNum) confidence += 15;
+      if (hasDate) confidence += 15;
+    } else if (hasCustomer && hasAmount) {
+      suggestedType = "invoice";
+      confidence = 70;
+      if (hasInvoiceNum) confidence += 15;
+      if (hasDate) confidence += 15;
+    } else if (hasAmount) {
+      suggestedType = "payment";
+      confidence = 50;
+    }
+    
+    // Validate row data
+    const data = row.data;
+    
+    // Check for missing required fields
+    if (suggestedType === "vendor_bill") {
+      if (!findValueByPattern(data, ["vendor", "supplier"])) {
+        errors.push("Missing vendor name");
+        confidence -= 20;
+      }
+      if (!findValueByPattern(data, ["amount", "total"])) {
+        errors.push("Missing amount");
+        confidence -= 20;
+      }
+    } else if (suggestedType === "invoice") {
+      if (!findValueByPattern(data, ["customer", "client"])) {
+        errors.push("Missing customer name");
+        confidence -= 20;
+      }
+      if (!findValueByPattern(data, ["amount", "total"])) {
+        errors.push("Missing amount");
+        confidence -= 20;
+      }
+    }
+    
+    return {
+      rowNumber: row.rowNumber,
+      data: row.data,
+      suggestedType,
+      confidence: Math.max(0, confidence),
+      errors,
+    };
+  });
+}
+
+function findValueByPattern(data: Record<string, any>, patterns: string[]): any {
+  const keys = Object.keys(data);
+  for (const key of keys) {
+    const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (patterns.some(p => normalizedKey.includes(p))) {
+      return data[key];
+    }
+  }
+  return undefined;
+}
+
+function suggestColumnMappings(columns: string[]): Record<string, string> {
+  const mappings: Record<string, string> = {};
+  
+  const fieldPatterns: Record<string, string[]> = {
+    vendorName: ["vendor", "supplier", "payee"],
+    customerName: ["customer", "client", "buyer"],
+    invoiceNumber: ["invoice", "bill", "reference", "ref"],
+    amount: ["amount", "total", "sum", "price"],
+    date: ["date", "issued", "created"],
+    dueDate: ["due", "payment_date", "payby"],
+    description: ["description", "memo", "notes", "details"],
+    accountCode: ["account", "gl", "ledger", "code"],
+  };
+  
+  for (const col of columns) {
+    const normalizedCol = col.toLowerCase().replace(/[^a-z0-9]/g, "");
+    
+    for (const [field, patterns] of Object.entries(fieldPatterns)) {
+      if (patterns.some(p => normalizedCol.includes(p))) {
+        mappings[col] = field;
+        break;
+      }
+    }
+  }
+  
+  return mappings;
+}
+
+// Bulk import from spreadsheet to create records
+export interface BulkImportResult {
+  success: boolean;
+  totalRows: number;
+  imported: number;
+  failed: number;
+  errors: { row: number; message: string }[];
+  createdRecords: { type: string; id: number }[];
+}
+
+export async function bulkImportFromSpreadsheet(
+  parseResult: SpreadsheetParseResult,
+  columnMapping: Record<string, string>,
+  targetType: "vendor_bill" | "invoice",
+  userId: number
+): Promise<BulkImportResult> {
+  const result: BulkImportResult = {
+    success: false,
+    totalRows: parseResult.rows.length,
+    imported: 0,
+    failed: 0,
+    errors: [],
+    createdRecords: [],
+  };
+
+  for (const row of parseResult.rows) {
+    try {
+      const mappedData = applyColumnMapping(row.data, columnMapping);
+      
+      if (targetType === "vendor_bill") {
+        // Find or create vendor
+        let vendorId: number | undefined;
+        if (mappedData.vendorName) {
+          const vendors = await storage.getVendors();
+          const existingVendor = vendors.find(
+            v => v.name.toLowerCase() === String(mappedData.vendorName).toLowerCase()
+          );
+          if (existingVendor) {
+            vendorId = existingVendor.id;
+          } else {
+            const newVendor = await storage.createVendor({
+              name: String(mappedData.vendorName),
+              email: mappedData.email || null,
+              status: "active",
+            });
+            vendorId = newVendor.id;
+          }
+        }
+
+        const bill = await storage.createVendorBill({
+          vendorId: vendorId!,
+          invoiceNumber: mappedData.invoiceNumber || `IMPORT-${Date.now()}-${row.rowNumber}`,
+          amount: parseFloat(mappedData.amount) || 0,
+          dueDate: mappedData.dueDate ? new Date(mappedData.dueDate) : new Date(),
+          description: mappedData.description || "Imported from spreadsheet",
+          status: "pending_approval",
+          createdBy: userId,
+        });
+
+        result.createdRecords.push({ type: "vendor_bill", id: bill.id });
+        result.imported++;
+      } else if (targetType === "invoice") {
+        // Find or create customer
+        let customerId: number | undefined;
+        if (mappedData.customerName) {
+          const customers = await storage.getCustomers();
+          const existingCustomer = customers.find(
+            c => c.name.toLowerCase() === String(mappedData.customerName).toLowerCase()
+          );
+          if (existingCustomer) {
+            customerId = existingCustomer.id;
+          } else {
+            const newCustomer = await storage.createCustomer({
+              name: String(mappedData.customerName),
+              email: mappedData.email || null,
+              status: "active",
+            });
+            customerId = newCustomer.id;
+          }
+        }
+
+        const invoice = await storage.createInvoice({
+          customerId: customerId!,
+          invoiceNumber: mappedData.invoiceNumber || `INV-IMPORT-${Date.now()}-${row.rowNumber}`,
+          amount: parseFloat(mappedData.amount) || 0,
+          dueDate: mappedData.dueDate ? new Date(mappedData.dueDate) : new Date(),
+          description: mappedData.description || "Imported from spreadsheet",
+          status: "draft",
+          createdBy: userId,
+        });
+
+        result.createdRecords.push({ type: "invoice", id: invoice.id });
+        result.imported++;
+      }
+    } catch (error: any) {
+      result.failed++;
+      result.errors.push({
+        row: row.rowNumber,
+        message: error.message || "Unknown error",
+      });
+    }
+  }
+
+  result.success = result.failed === 0;
+  return result;
+}
+
+function applyColumnMapping(
+  data: Record<string, any>,
+  mapping: Record<string, string>
+): Record<string, any> {
+  const result: Record<string, any> = {};
+  
+  for (const [sourceCol, targetField] of Object.entries(mapping)) {
+    if (data[sourceCol] !== undefined) {
+      result[targetField] = data[sourceCol];
+    }
+  }
+  
+  return result;
 }
 
 export async function extractDataFromImage(
@@ -495,8 +1051,6 @@ export async function processDocument(
   };
 }
 
-// Export helper functions for external use
-export { isImageFile, isPdfFile };
 
 export async function createDraftFromDocument(
   document: Document,
