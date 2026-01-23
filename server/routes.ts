@@ -333,8 +333,14 @@ export async function registerRoutes(
 
   app.post("/api/vendor-bills", isAuthenticated, requirePermission("create_bills"), async (req: Request, res: Response) => {
     try {
+      const { billDate, dueDate, subtotal, taxAmount, totalAmount, ...rest } = req.body;
       const validatedData = insertVendorBillSchema.parse({
-        ...req.body,
+        ...rest,
+        billDate: billDate ? new Date(billDate) : undefined,
+        dueDate: dueDate ? new Date(dueDate) : undefined,
+        subtotal: subtotal?.toString(),
+        taxAmount: taxAmount?.toString() || "0",
+        totalAmount: totalAmount?.toString() || (parseFloat(subtotal || 0) + parseFloat(taxAmount || 0)).toString(),
         createdBy: req.session.userId,
       });
       const bill = await storage.createVendorBill(validatedData);
@@ -1163,8 +1169,11 @@ Keep it brief, professional, and courteous.`;
 
   app.post("/api/payments", isAuthenticated, requirePermission("create_payments"), async (req: Request, res: Response) => {
     try {
+      const { paymentDate, amount, ...rest } = req.body;
       const validatedData = insertPaymentSchema.parse({
-        ...req.body,
+        ...rest,
+        paymentDate: paymentDate ? new Date(paymentDate) : new Date(),
+        amount: amount?.toString(),
         createdBy: req.session.userId,
       });
       const payment = await storage.createPayment(validatedData);
