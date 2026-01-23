@@ -30,7 +30,7 @@ The platform offers a comprehensive suite of accounting features:
 -   **Period Close Module**: Manages close cycles with customizable task templates, evidence attachment, and period lock enforcement.
 -   **Compliance Tracker**: Organizes regulatory filings, deadlines, and provides reminder/escalation systems with evidence attachment.
 -   **Financial Statements**: Generates and manages Trial Balance, Profit & Loss, Balance Sheet, and Cash Flow statements with version control, status workflows, and drilldown capabilities.
--   **Master Data Management**: Includes modules for Chart of Accounts, Customers, Vendors, and Documents with AI classification.
+-   **Master Data Management**: Includes modules for Chart of Accounts, Customers, Vendors, and Documents with AI classification and OCR text extraction.
 -   **Workflow Systems**: Robust approval workflows are integrated into Journals, Invoicing, and other critical processes. Period lock enforcement is a key aspect of the journal and period close systems.
 -   **Database Schema**: A comprehensive set of database models covers users, roles, core accounting entities (invoices, payments, journals), financial planning (budgets), reconciliation, compliance, and audit logs.
 -   **Budget Commentary**: Inline variance commentary editing with save/cancel, tracks timestamp and user for each update.
@@ -143,6 +143,31 @@ The central hub for natural-language finance operations with guided conversation
 **Database Tables:**
 - `notifications`: Stores in-app notifications with user, type, priority, entity references, read/dismiss status
 - `scheduled_jobs`: Tracks job metadata, last run time, run count, success/failure status
+
+## Document OCR & Extraction
+
+**Capabilities:**
+- **OCR Text Extraction**: Uses GPT-4o vision API to extract text from image documents (JPG, PNG, GIF, WebP, BMP)
+- **AI Classification**: Automatically classifies documents (invoice, vendor_bill, receipt, bank_statement, purchase_order, contract, other)
+- **Structured Data Extraction**: Extracts key fields (vendor, customer, amounts, dates, invoice numbers) from documents
+- **Combined Processing**: For images, performs OCR and classification in a single vision API call
+
+**Supported File Types:**
+- Images: image/jpeg, image/png, image/gif, image/webp, image/bmp
+- Text: text/csv, text/plain
+
+**API Endpoints:**
+- POST /api/documents/:id/ocr - Standalone OCR extraction for image documents
+  - Returns: { success, ocrResult: { extractedText, confidence, language, pageCount }, message }
+- POST /api/documents/:id/process - Full AI processing (classification + extraction)
+  - For images: uses GPT-4o vision API
+  - Returns: { document, processingResult: { classification, extraction, overallConfidence, recommendedAction } }
+
+**UI Features:**
+- "Extract Text (OCR)" button for image documents
+- "Classify with AI" button for pending documents
+- Extracted text display with confidence badge
+- Structured data preview with JSON view
 
 ## Running the Project
 - The app runs on port 5000 via `npm run dev`
