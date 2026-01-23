@@ -63,6 +63,7 @@ interface NavItem {
 const mainNavItems: NavItem[] = [
   { title: "AI Assistant", url: "/" },
   { title: "Dashboard", url: "/dashboard", permissions: ["view_dashboard"] },
+  { title: "MIS Dashboard", url: "/mis", permissions: ["view_dashboard"] },
 ];
 
 const financeItems: NavItem[] = [
@@ -103,6 +104,7 @@ const adminItems: NavItem[] = [
 const iconMap: Record<string, any> = {
   "AI Assistant": MessageSquare,
   "Dashboard": LayoutDashboard,
+  "MIS Dashboard": LayoutDashboard,
   "Accounts Payable": Receipt,
   "Accounts Receivable": TrendingUp,
   "Payments": CreditCard,
@@ -111,6 +113,7 @@ const iconMap: Record<string, any> = {
   "Financial Statements": FileBarChart,
   "Budgets": PiggyBank,
   "Reconciliation": RefreshCcw,
+  "GST Reconciliation": RefreshCcw,
   "Period Close": Calendar,
   "Compliance": Shield,
   "Chart of Accounts": ClipboardList,

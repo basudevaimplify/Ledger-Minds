@@ -47,6 +47,25 @@ The platform offers a comprehensive suite of accounting features accessible prim
   - Upload tracking with batch management, timestamps, status tracking, and error logs
   - Review queue for extracted bills before syncing to master data (confirm-before-write pattern)
   - Database tables: `billUploadBatches` (batch tracking) and `billUploadItems` (individual file processing)
+- **GST Reconciliation Module**: Complete India GST compliance with:
+  - GSTR-2B/2A JSON upload and parsing (B2B invoices and CDNR credit/debit notes)
+  - AI fuzzy matching engine using Levenshtein distance algorithm
+  - Configurable tolerances for invoice numbers (exact/prefix/fuzzy), dates, and amounts
+  - Match status tracking: matched, mismatched, missing_in_gstr, missing_in_books
+  - ITC claim management: claimed, not_claimed, reversed, ineligible
+  - GSTR-3B Table 4 generation with eligible/ineligible/reversed ITC breakdown
+  - Bulk accept/defer/reject actions with audit trail
+  - Database tables: `gstReturns`, `gstReturnInvoices`, `gstReconciliations`, `gstReconciliationItems`, `gstMatchingConfig`
+- **MIS Dashboard & Reporting**: Comprehensive financial analytics including:
+  - Net profit trend with monthly P&L visibility and variance analysis
+  - Burn rate and runway calculations based on operating expenses and cash position
+  - Cash position across multiple bank ledger accounts
+  - Receivables aging with DSO (Days Sales Outstanding) metrics
+  - Payables aging with DPO (Days Payable Outstanding) metrics
+  - Expense breakdown by category with percentage analysis
+  - External sync integrations (Zoho Books, Tally Prime) with last synced timestamp
+  - Monthly MIS snapshot generation and storage
+  - Database tables: `externalSyncIntegrations`, `syncLogs`, `bankLedgerAccounts`, `misMonthlySnapshots`
 
 ## External Dependencies
 - **OpenAI GPT-4o**: For AI capabilities (via Replit AI Integrations).

@@ -47,6 +47,10 @@ import {
   gstMatchingConfig,
   gstPortalCredentials,
   gstAuditLog,
+  externalSyncIntegrations,
+  syncLogs,
+  bankLedgerAccounts,
+  misMonthlySnapshots,
   type User,
   type UpsertUser,
   type ChartOfAccount,
@@ -142,6 +146,14 @@ import {
   type InsertGstPortalCredentials,
   type GstAuditLog,
   type InsertGstAuditLog,
+  type ExternalSyncIntegration,
+  type InsertExternalSyncIntegration,
+  type SyncLog,
+  type InsertSyncLog,
+  type BankLedgerAccount,
+  type InsertBankLedgerAccount,
+  type MisMonthlySnapshot,
+  type InsertMisMonthlySnapshot,
   approvalRules,
   fiscalPeriods,
   invoiceTemplates,
@@ -2001,6 +2013,225 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(gstAuditLog)
       .orderBy(desc(gstAuditLog.createdAt))
       .limit(limit);
+  }
+
+  // External Sync Integrations
+  async getExternalSyncIntegrations(): Promise<ExternalSyncIntegration[]> {
+    return db.select().from(externalSyncIntegrations);
+  }
+
+  async getExternalSyncIntegrationById(id: number): Promise<ExternalSyncIntegration | undefined> {
+    const [integration] = await db.select().from(externalSyncIntegrations)
+      .where(eq(externalSyncIntegrations.id, id));
+    return integration;
+  }
+
+  async getExternalSyncIntegrationByName(name: string): Promise<ExternalSyncIntegration | undefined> {
+    const [integration] = await db.select().from(externalSyncIntegrations)
+      .where(eq(externalSyncIntegrations.name, name));
+    return integration;
+  }
+
+  async createExternalSyncIntegration(integration: InsertExternalSyncIntegration): Promise<ExternalSyncIntegration> {
+    const [created] = await db.insert(externalSyncIntegrations).values(integration).returning();
+    return created;
+  }
+
+  async updateExternalSyncIntegration(id: number, integration: Partial<InsertExternalSyncIntegration>): Promise<ExternalSyncIntegration> {
+    const [updated] = await db.update(externalSyncIntegrations)
+      .set({ ...integration, updatedAt: new Date() })
+      .where(eq(externalSyncIntegrations.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteExternalSyncIntegration(id: number): Promise<void> {
+    await db.delete(externalSyncIntegrations).where(eq(externalSyncIntegrations.id, id));
+  }
+
+  // Sync Logs
+  async getSyncLogs(integrationId?: number, limit = 100): Promise<SyncLog[]> {
+    if (integrationId) {
+      return db.select().from(syncLogs)
+        .where(eq(syncLogs.integrationId, integrationId))
+        .orderBy(desc(syncLogs.startedAt))
+        .limit(limit);
+    }
+    return db.select().from(syncLogs)
+      .orderBy(desc(syncLogs.startedAt))
+      .limit(limit);
+  }
+
+  async createSyncLog(log: InsertSyncLog): Promise<SyncLog> {
+    const [created] = await db.insert(syncLogs).values(log).returning();
+    return created;
+  }
+
+  async updateSyncLog(id: number, log: Partial<InsertSyncLog>): Promise<SyncLog> {
+    const [updated] = await db.update(syncLogs)
+      .set(log)
+      .where(eq(syncLogs.id, id))
+      .returning();
+    return updated;
+  }
+
+  // Bank Ledger Accounts
+  async getBankLedgerAccounts(): Promise<BankLedgerAccount[]> {
+    return db.select().from(bankLedgerAccounts)
+      .where(eq(bankLedgerAccounts.isActive, true));
+  }
+
+  async getBankLedgerAccountById(id: number): Promise<BankLedgerAccount | undefined> {
+    const [account] = await db.select().from(bankLedgerAccounts)
+      .where(eq(bankLedgerAccounts.id, id));
+    return account;
+  }
+
+  async createBankLedgerAccount(account: InsertBankLedgerAccount): Promise<BankLedgerAccount> {
+    const [created] = await db.insert(bankLedgerAccounts).values(account).returning();
+    return created;
+  }
+
+  async updateBankLedgerAccount(id: number, account: Partial<InsertBankLedgerAccount>): Promise<BankLedgerAccount> {
+    const [updated] = await db.update(bankLedgerAccounts)
+      .set({ ...account, updatedAt: new Date() })
+      .where(eq(bankLedgerAccounts.id, id))
+      .returning();
+    return updated;
+  }
+
+  async getTotalCashBalance(): Promise<number> {
+    const accounts = await this.getBankLedgerAccounts();
+    return accounts.reduce((sum, acc) => sum + parseFloat(acc.currentBalance || "0"), 0);
+  }
+
+  // MIS Monthly Snapshots
+  async getMisMonthlySnapshots(year?: number, limit = 12): Promise<MisMonthlySnapshot[]> {
+    if (year) {
+      return db.select().from(misMonthlySnapshots)
+        .where(eq(misMonthlySnapshots.year, year))
+        .orderBy(desc(misMonthlySnapshots.year), desc(misMonthlySnapshots.month))
+        .limit(limit);
+    }
+    return db.select().from(misMonthlySnapshots)
+      .orderBy(desc(misMonthlySnapshots.year), desc(misMonthlySnapshots.month))
+      .limit(limit);
+  }
+
+  async getMisMonthlySnapshot(year: number, month: number): Promise<MisMonthlySnapshot | undefined> {
+    const [snapshot] = await db.select().from(misMonthlySnapshots)
+      .where(and(
+        eq(misMonthlySnapshots.year, year),
+        eq(misMonthlySnapshots.month, month)
+      ));
+    return snapshot;
+  }
+
+  async createMisMonthlySnapshot(snapshot: InsertMisMonthlySnapshot): Promise<MisMonthlySnapshot> {
+    const [created] = await db.insert(misMonthlySnapshots).values(snapshot).returning();
+    return created;
+  }
+
+  async updateMisMonthlySnapshot(id: number, snapshot: Partial<InsertMisMonthlySnapshot>): Promise<MisMonthlySnapshot> {
+    const [updated] = await db.update(misMonthlySnapshots)
+      .set({ ...snapshot, lastUpdated: new Date() })
+      .where(eq(misMonthlySnapshots.id, id))
+      .returning();
+    return updated;
+  }
+
+  async upsertMisMonthlySnapshot(snapshot: InsertMisMonthlySnapshot): Promise<MisMonthlySnapshot> {
+    const existing = await this.getMisMonthlySnapshot(snapshot.year, snapshot.month);
+    if (existing) {
+      return this.updateMisMonthlySnapshot(existing.id, snapshot);
+    }
+    return this.createMisMonthlySnapshot(snapshot);
+  }
+
+  // MIS Dashboard Calculations
+  async calculateMisMetrics(year: number, month: number): Promise<{
+    revenue: number;
+    expenses: number;
+    netProfit: number;
+    receivables: number;
+    payables: number;
+    dso: number;
+    dpo: number;
+    burnRate: number;
+    expensesByCategory: { category: string; amount: number; percentage: number }[];
+  }> {
+    const startDate = new Date(year, month - 1, 1);
+    const endDate = new Date(year, month, 0);
+    
+    // Get invoices for revenue
+    const invoiceList = await db.select().from(invoices)
+      .where(and(
+        gte(invoices.invoiceDate, startDate),
+        lte(invoices.invoiceDate, endDate)
+      ));
+    const revenue = invoiceList.reduce((sum, inv) => sum + parseFloat(inv.totalAmount || "0"), 0);
+    
+    // Get bills for expenses
+    const billList = await db.select().from(vendorBills)
+      .where(and(
+        gte(vendorBills.billDate, startDate),
+        lte(vendorBills.billDate, endDate)
+      ));
+    const expenses = billList.reduce((sum, bill) => sum + parseFloat(bill.totalAmount || "0"), 0);
+    
+    // Net profit
+    const netProfit = revenue - expenses;
+    
+    // Get outstanding receivables
+    const arList = await db.select().from(invoices)
+      .where(eq(invoices.status, "open"));
+    const receivables = arList.reduce((sum, inv) => sum + parseFloat(inv.totalAmount || "0"), 0);
+    
+    // Get outstanding payables
+    const apList = await db.select().from(vendorBills)
+      .where(eq(vendorBills.status, "pending"));
+    const payables = apList.reduce((sum, bill) => sum + parseFloat(bill.totalAmount || "0"), 0);
+    
+    // DSO = (Average Receivables / Revenue) * Days in Period
+    const daysInMonth = endDate.getDate();
+    const dso = revenue > 0 ? (receivables / revenue) * daysInMonth : 0;
+    
+    // DPO = (Average Payables / Expenses) * Days in Period
+    const dpo = expenses > 0 ? (payables / expenses) * daysInMonth : 0;
+    
+    // Burn rate (monthly operating expenses)
+    const burnRate = expenses;
+    
+    // Expenses by category (grouped by ledger account type)
+    const expensesByCategory: { category: string; amount: number; percentage: number }[] = [];
+    const categoryMap = new Map<string, number>();
+    
+    for (const bill of billList) {
+      const category = bill.gstTreatment || "Other";
+      categoryMap.set(category, (categoryMap.get(category) || 0) + parseFloat(bill.totalAmount || "0"));
+    }
+    
+    for (const [category, amount] of Array.from(categoryMap.entries())) {
+      expensesByCategory.push({
+        category,
+        amount,
+        percentage: expenses > 0 ? (amount / expenses) * 100 : 0,
+      });
+    }
+    
+    expensesByCategory.sort((a, b) => b.amount - a.amount);
+    
+    return {
+      revenue,
+      expenses,
+      netProfit,
+      receivables,
+      payables,
+      dso: Math.round(dso * 10) / 10,
+      dpo: Math.round(dpo * 10) / 10,
+      burnRate,
+      expensesByCategory,
+    };
   }
 }
 

@@ -986,6 +986,114 @@ export const gstAuditLog = pgTable("gst_audit_log", {
 });
 
 // ============================================
+// External Sync Integrations (Zoho/Tally)
+// ============================================
+export const externalSyncIntegrations = pgTable("external_sync_integrations", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(), // zoho_books, tally_prime, quickbooks
+  displayName: text("display_name").notNull(),
+  type: text("type").notNull(), // accounting, erp
+  status: text("status").notNull().default("disconnected"), // connected, disconnected, error
+  connectionDetails: jsonb("connection_details"), // API keys, tokens (encrypted)
+  syncConfig: jsonb("sync_config").$type<{
+    syncFrequency: "manual" | "hourly" | "daily" | "realtime";
+    syncEntities: string[]; // invoices, bills, payments, journal_entries
+    autoSync: boolean;
+  }>(),
+  lastSyncAt: timestamp("last_sync_at"),
+  lastSyncStatus: text("last_sync_status"), // success, partial, failed
+  lastSyncError: text("last_sync_error"),
+  syncStats: jsonb("sync_stats").$type<{
+    invoicesSynced: number;
+    billsSynced: number;
+    paymentsSynced: number;
+    journalsSynced: number;
+    lastSyncDuration: number; // seconds
+  }>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const syncLogs = pgTable("sync_logs", {
+  id: serial("id").primaryKey(),
+  integrationId: integer("integration_id").references(() => externalSyncIntegrations.id),
+  syncType: text("sync_type").notNull(), // full, incremental, manual
+  direction: text("direction").notNull(), // inbound, outbound
+  status: text("status").notNull(), // started, in_progress, completed, failed
+  entityType: text("entity_type"), // invoices, bills, payments
+  recordsProcessed: integer("records_processed").default(0),
+  recordsFailed: integer("records_failed").default(0),
+  errorDetails: jsonb("error_details"),
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  completedAt: timestamp("completed_at"),
+  performedBy: varchar("performed_by"),
+});
+
+// ============================================
+// Bank Ledger Accounts (Cash Position)
+// ============================================
+export const bankLedgerAccounts = pgTable("bank_ledger_accounts", {
+  id: serial("id").primaryKey(),
+  accountName: text("account_name").notNull(),
+  bankName: text("bank_name").notNull(),
+  accountNumber: varchar("account_number", { length: 50 }),
+  accountType: text("account_type").notNull(), // current, savings, fixed_deposit, cash
+  currency: varchar("currency", { length: 3 }).notNull().default("INR"),
+  currentBalance: decimal("current_balance", { precision: 15, scale: 2 }).notNull().default("0"),
+  availableBalance: decimal("available_balance", { precision: 15, scale: 2 }),
+  linkedCoaId: integer("linked_coa_id").references(() => chartOfAccounts.id),
+  externalId: text("external_id"), // ID from Zoho/Tally
+  externalSource: text("external_source"), // zoho_books, tally_prime
+  lastReconciled: timestamp("last_reconciled"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================
+// MIS Monthly Snapshots (P&L, Metrics)
+// ============================================
+export const misMonthlySnapshots = pgTable("mis_monthly_snapshots", {
+  id: serial("id").primaryKey(),
+  year: integer("year").notNull(),
+  month: integer("month").notNull(), // 1-12
+  periodLabel: varchar("period_label", { length: 20 }).notNull(), // "Jan 2025"
+  
+  // P&L Metrics
+  totalRevenue: decimal("total_revenue", { precision: 15, scale: 2 }).notNull().default("0"),
+  totalExpenses: decimal("total_expenses", { precision: 15, scale: 2 }).notNull().default("0"),
+  grossProfit: decimal("gross_profit", { precision: 15, scale: 2 }).notNull().default("0"),
+  netProfit: decimal("net_profit", { precision: 15, scale: 2 }).notNull().default("0"),
+  netProfitMargin: decimal("net_profit_margin", { precision: 5, scale: 2 }), // percentage
+  
+  // Burn Rate & Runway
+  operatingExpenses: decimal("operating_expenses", { precision: 15, scale: 2 }).notNull().default("0"),
+  burnRate: decimal("burn_rate", { precision: 15, scale: 2 }), // monthly cash burn
+  cashBalance: decimal("cash_balance", { precision: 15, scale: 2 }), // total cash at month end
+  runwayMonths: decimal("runway_months", { precision: 5, scale: 1 }), // months of runway
+  
+  // Receivables & Payables
+  totalReceivables: decimal("total_receivables", { precision: 15, scale: 2 }).notNull().default("0"),
+  totalPayables: decimal("total_payables", { precision: 15, scale: 2 }).notNull().default("0"),
+  dso: decimal("dso", { precision: 5, scale: 1 }), // Days Sales Outstanding
+  dpo: decimal("dpo", { precision: 5, scale: 1 }), // Days Payable Outstanding
+  
+  // Expense Breakdown
+  expensesByCategory: jsonb("expenses_by_category").$type<{
+    category: string;
+    amount: number;
+    percentage: number;
+  }[]>(),
+  
+  // Data Source
+  dataSource: text("data_source").notNull().default("calculated"), // calculated, zoho, tally
+  lastUpdated: timestamp("last_updated").defaultNow().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ({
+  yearMonthIdx: index("mis_year_month_idx").on(table.year, table.month),
+}));
+
+// ============================================
 // Insert Schemas & Types
 // ============================================
 export const insertGstReturnSchema = createInsertSchema(gstReturns).omit({ id: true, createdAt: true });
@@ -995,6 +1103,10 @@ export const insertGstReconciliationItemSchema = createInsertSchema(gstReconcili
 export const insertGstMatchingConfigSchema = createInsertSchema(gstMatchingConfig).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertGstPortalCredentialsSchema = createInsertSchema(gstPortalCredentials).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertGstAuditLogSchema = createInsertSchema(gstAuditLog).omit({ id: true, createdAt: true });
+export const insertExternalSyncIntegrationSchema = createInsertSchema(externalSyncIntegrations).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertSyncLogSchema = createInsertSchema(syncLogs).omit({ id: true, startedAt: true });
+export const insertBankLedgerAccountSchema = createInsertSchema(bankLedgerAccounts).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertMisMonthlySnapshotSchema = createInsertSchema(misMonthlySnapshots).omit({ id: true, createdAt: true });
 
 export const insertRoleSchema = createInsertSchema(roles).omit({ id: true, createdAt: true });
 export const insertUserRoleSchema = createInsertSchema(userRoles).omit({ id: true, createdAt: true });
@@ -1135,3 +1247,11 @@ export type GstPortalCredentials = typeof gstPortalCredentials.$inferSelect;
 export type InsertGstPortalCredentials = z.infer<typeof insertGstPortalCredentialsSchema>;
 export type GstAuditLog = typeof gstAuditLog.$inferSelect;
 export type InsertGstAuditLog = z.infer<typeof insertGstAuditLogSchema>;
+export type ExternalSyncIntegration = typeof externalSyncIntegrations.$inferSelect;
+export type InsertExternalSyncIntegration = z.infer<typeof insertExternalSyncIntegrationSchema>;
+export type SyncLog = typeof syncLogs.$inferSelect;
+export type InsertSyncLog = z.infer<typeof insertSyncLogSchema>;
+export type BankLedgerAccount = typeof bankLedgerAccounts.$inferSelect;
+export type InsertBankLedgerAccount = z.infer<typeof insertBankLedgerAccountSchema>;
+export type MisMonthlySnapshot = typeof misMonthlySnapshots.$inferSelect;
+export type InsertMisMonthlySnapshot = z.infer<typeof insertMisMonthlySnapshotSchema>;

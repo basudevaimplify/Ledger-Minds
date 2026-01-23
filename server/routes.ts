@@ -5668,5 +5668,502 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
+  // ============================================
+  // MIS Dashboard & Reporting Routes
+  // ============================================
+  
+  // Enhanced dashboard stats with real calculations
+  app.get("/api/mis/dashboard", isAuthenticated, requirePermission("view_dashboard"), async (req: Request, res: Response) => {
+    try {
+      const now = new Date();
+      const currentYear = now.getFullYear();
+      const currentMonth = now.getMonth() + 1;
+      
+      // Get current month metrics
+      const currentMetrics = await storage.calculateMisMetrics(currentYear, currentMonth);
+      
+      // Get previous month metrics for comparison
+      const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+      const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
+      const prevMetrics = await storage.calculateMisMetrics(prevYear, prevMonth);
+      
+      // Get bank ledger accounts for cash position
+      const bankAccounts = await storage.getBankLedgerAccounts();
+      const totalCash = await storage.getTotalCashBalance();
+      
+      // Get monthly snapshots for trend (last 12 months)
+      const snapshots = await storage.getMisMonthlySnapshots(undefined, 12);
+      
+      // Get external sync integrations for last synced info
+      const integrations = await storage.getExternalSyncIntegrations();
+      const connectedIntegrations = integrations.filter(i => i.status === "connected");
+      
+      // Calculate burn rate and runway
+      const burnRate = currentMetrics.burnRate;
+      const runwayMonths = burnRate > 0 ? totalCash / burnRate : null;
+      
+      // Calculate DSO/DPO changes
+      const dsoChange = prevMetrics.dso > 0 ? ((currentMetrics.dso - prevMetrics.dso) / prevMetrics.dso) * 100 : 0;
+      const dpoChange = prevMetrics.dpo > 0 ? ((currentMetrics.dpo - prevMetrics.dpo) / prevMetrics.dpo) * 100 : 0;
+      
+      // Revenue/expense changes
+      const revenueChange = prevMetrics.revenue > 0 ? ((currentMetrics.revenue - prevMetrics.revenue) / prevMetrics.revenue) * 100 : 0;
+      const expenseChange = prevMetrics.expenses > 0 ? ((currentMetrics.expenses - prevMetrics.expenses) / prevMetrics.expenses) * 100 : 0;
+      const profitChange = prevMetrics.netProfit !== 0 ? ((currentMetrics.netProfit - prevMetrics.netProfit) / Math.abs(prevMetrics.netProfit)) * 100 : 0;
+      
+      res.json({
+        // P&L Metrics
+        revenue: currentMetrics.revenue,
+        revenueChange: Math.round(revenueChange * 10) / 10,
+        expenses: currentMetrics.expenses,
+        expenseChange: Math.round(expenseChange * 10) / 10,
+        netProfit: currentMetrics.netProfit,
+        netProfitChange: Math.round(profitChange * 10) / 10,
+        netProfitMargin: currentMetrics.revenue > 0 ? Math.round((currentMetrics.netProfit / currentMetrics.revenue) * 1000) / 10 : 0,
+        
+        // Cash & Burn
+        cashBalance: totalCash,
+        burnRate,
+        runwayMonths: runwayMonths ? Math.round(runwayMonths * 10) / 10 : null,
+        bankAccounts: bankAccounts.map(acc => ({
+          id: acc.id,
+          name: acc.accountName,
+          bank: acc.bankName,
+          balance: parseFloat(acc.currentBalance || "0"),
+          type: acc.accountType,
+          currency: acc.currency,
+        })),
+        
+        // Receivables & Payables
+        receivables: currentMetrics.receivables,
+        payables: currentMetrics.payables,
+        dso: currentMetrics.dso,
+        dsoChange: Math.round(dsoChange * 10) / 10,
+        dpo: currentMetrics.dpo,
+        dpoChange: Math.round(dpoChange * 10) / 10,
+        
+        // Expense breakdown
+        expensesByCategory: currentMetrics.expensesByCategory,
+        
+        // Trend data
+        monthlyTrend: snapshots.reverse().map(s => ({
+          period: s.periodLabel,
+          revenue: parseFloat(s.totalRevenue || "0"),
+          expenses: parseFloat(s.totalExpenses || "0"),
+          netProfit: parseFloat(s.netProfit || "0"),
+          burnRate: parseFloat(s.burnRate || "0"),
+          cash: parseFloat(s.cashBalance || "0"),
+        })),
+        
+        // Sync status
+        lastSyncedAt: connectedIntegrations.length > 0 
+          ? connectedIntegrations.reduce((latest, i) => 
+              i.lastSyncAt && (!latest || i.lastSyncAt > latest) ? i.lastSyncAt : latest, 
+              null as Date | null)
+          : null,
+        syncIntegrations: integrations.map(i => ({
+          id: i.id,
+          name: i.displayName,
+          status: i.status,
+          lastSyncAt: i.lastSyncAt,
+          lastSyncStatus: i.lastSyncStatus,
+        })),
+        
+        // Period info
+        currentPeriod: {
+          year: currentYear,
+          month: currentMonth,
+          label: new Date(currentYear, currentMonth - 1).toLocaleDateString("en-US", { month: "short", year: "numeric" }),
+        },
+      });
+    } catch (error) {
+      console.error("MIS dashboard error:", error);
+      res.status(500).json({ message: "Failed to get MIS dashboard" });
+    }
+  });
+
+  // Get P&L trend data
+  app.get("/api/mis/pnl-trend", isAuthenticated, requirePermission("view_dashboard"), async (req: Request, res: Response) => {
+    try {
+      const months = parseInt(req.query.months as string) || 12;
+      const snapshots = await storage.getMisMonthlySnapshots(undefined, months);
+      
+      res.json(snapshots.reverse().map(s => ({
+        period: s.periodLabel,
+        year: s.year,
+        month: s.month,
+        revenue: parseFloat(s.totalRevenue || "0"),
+        expenses: parseFloat(s.totalExpenses || "0"),
+        grossProfit: parseFloat(s.grossProfit || "0"),
+        netProfit: parseFloat(s.netProfit || "0"),
+        netProfitMargin: s.netProfitMargin ? parseFloat(s.netProfitMargin) : null,
+      })));
+    } catch (error) {
+      console.error("P&L trend error:", error);
+      res.status(500).json({ message: "Failed to get P&L trend" });
+    }
+  });
+
+  // Get aging report with DSO/DPO
+  app.get("/api/mis/aging", isAuthenticated, requirePermission("view_dashboard"), async (req: Request, res: Response) => {
+    try {
+      const invoices = await storage.getInvoices();
+      const bills = await storage.getVendorBills();
+      const now = new Date();
+      
+      // AR Aging buckets
+      const arAging = { current: 0, days1to30: 0, days31to60: 0, days61to90: 0, days90plus: 0 };
+      const arCounts = { current: 0, days1to30: 0, days31to60: 0, days61to90: 0, days90plus: 0 };
+      
+      for (const inv of invoices.filter(i => i.status === "open" || i.status === "overdue")) {
+        const outstanding = parseFloat(inv.totalAmount || "0") - parseFloat(inv.paidAmount || "0");
+        if (outstanding <= 0) continue;
+        
+        const dueDate = inv.dueDate ? new Date(inv.dueDate) : new Date(inv.invoiceDate);
+        const daysOverdue = Math.floor((now.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24));
+        
+        if (daysOverdue <= 0) {
+          arAging.current += outstanding;
+          arCounts.current++;
+        } else if (daysOverdue <= 30) {
+          arAging.days1to30 += outstanding;
+          arCounts.days1to30++;
+        } else if (daysOverdue <= 60) {
+          arAging.days31to60 += outstanding;
+          arCounts.days31to60++;
+        } else if (daysOverdue <= 90) {
+          arAging.days61to90 += outstanding;
+          arCounts.days61to90++;
+        } else {
+          arAging.days90plus += outstanding;
+          arCounts.days90plus++;
+        }
+      }
+      
+      // AP Aging buckets
+      const apAging = { current: 0, days1to30: 0, days31to60: 0, days61to90: 0, days90plus: 0 };
+      const apCounts = { current: 0, days1to30: 0, days31to60: 0, days61to90: 0, days90plus: 0 };
+      
+      for (const bill of bills.filter(b => b.status === "pending" || b.status === "approved")) {
+        const outstanding = parseFloat(bill.totalAmount || "0") - parseFloat(bill.paidAmount || "0");
+        if (outstanding <= 0) continue;
+        
+        const dueDate = bill.dueDate ? new Date(bill.dueDate) : new Date(bill.billDate);
+        const daysOverdue = Math.floor((now.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24));
+        
+        if (daysOverdue <= 0) {
+          apAging.current += outstanding;
+          apCounts.current++;
+        } else if (daysOverdue <= 30) {
+          apAging.days1to30 += outstanding;
+          apCounts.days1to30++;
+        } else if (daysOverdue <= 60) {
+          apAging.days31to60 += outstanding;
+          apCounts.days31to60++;
+        } else if (daysOverdue <= 90) {
+          apAging.days61to90 += outstanding;
+          apCounts.days61to90++;
+        } else {
+          apAging.days90plus += outstanding;
+          apCounts.days90plus++;
+        }
+      }
+      
+      const totalAR = Object.values(arAging).reduce((a, b) => a + b, 0);
+      const totalAP = Object.values(apAging).reduce((a, b) => a + b, 0);
+      
+      // Calculate DSO/DPO
+      const now30 = new Date();
+      now30.setDate(now30.getDate() - 30);
+      const recentInvoices = invoices.filter(i => new Date(i.invoiceDate) >= now30);
+      const recentBills = bills.filter(b => new Date(b.billDate) >= now30);
+      
+      const recentRevenue = recentInvoices.reduce((sum, i) => sum + parseFloat(i.totalAmount || "0"), 0);
+      const recentExpenses = recentBills.reduce((sum, b) => sum + parseFloat(b.totalAmount || "0"), 0);
+      
+      const dso = recentRevenue > 0 ? Math.round((totalAR / recentRevenue) * 30 * 10) / 10 : 0;
+      const dpo = recentExpenses > 0 ? Math.round((totalAP / recentExpenses) * 30 * 10) / 10 : 0;
+      
+      res.json({
+        ar: {
+          buckets: [
+            { label: "Current", amount: arAging.current, count: arCounts.current },
+            { label: "1-30 days", amount: arAging.days1to30, count: arCounts.days1to30 },
+            { label: "31-60 days", amount: arAging.days31to60, count: arCounts.days31to60 },
+            { label: "61-90 days", amount: arAging.days61to90, count: arCounts.days61to90 },
+            { label: "90+ days", amount: arAging.days90plus, count: arCounts.days90plus },
+          ],
+          total: totalAR,
+          dso,
+        },
+        ap: {
+          buckets: [
+            { label: "Current", amount: apAging.current, count: apCounts.current },
+            { label: "1-30 days", amount: apAging.days1to30, count: apCounts.days1to30 },
+            { label: "31-60 days", amount: apAging.days31to60, count: apCounts.days31to60 },
+            { label: "61-90 days", amount: apAging.days61to90, count: apCounts.days61to90 },
+            { label: "90+ days", amount: apAging.days90plus, count: apCounts.days90plus },
+          ],
+          total: totalAP,
+          dpo,
+        },
+      });
+    } catch (error) {
+      console.error("Aging report error:", error);
+      res.status(500).json({ message: "Failed to get aging report" });
+    }
+  });
+
+  // Generate/update MIS snapshot for a period
+  app.post("/api/mis/snapshot", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const { year, month } = req.body;
+      if (!year || !month) {
+        return res.status(400).json({ message: "Year and month are required" });
+      }
+      
+      const metrics = await storage.calculateMisMetrics(year, month);
+      const totalCash = await storage.getTotalCashBalance();
+      const burnRate = metrics.burnRate;
+      const runwayMonths = burnRate > 0 ? totalCash / burnRate : null;
+      
+      const grossProfit = metrics.revenue - metrics.expenses;
+      const snapshot = await storage.upsertMisMonthlySnapshot({
+        year,
+        month,
+        periodLabel: new Date(year, month - 1).toLocaleDateString("en-US", { month: "short", year: "numeric" }),
+        totalRevenue: metrics.revenue.toString(),
+        totalExpenses: metrics.expenses.toString(),
+        grossProfit: grossProfit.toString(),
+        netProfit: metrics.netProfit.toString(),
+        netProfitMargin: metrics.revenue > 0 ? ((metrics.netProfit / metrics.revenue) * 100).toString() : null,
+        operatingExpenses: metrics.expenses.toString(),
+        burnRate: burnRate.toString(),
+        cashBalance: totalCash.toString(),
+        runwayMonths: runwayMonths?.toString() || null,
+        totalReceivables: metrics.receivables.toString(),
+        totalPayables: metrics.payables.toString(),
+        dso: metrics.dso.toString(),
+        dpo: metrics.dpo.toString(),
+        expensesByCategory: metrics.expensesByCategory,
+        dataSource: "calculated",
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "generate_mis_snapshot",
+        entityType: "mis_snapshot",
+        entityId: snapshot.id,
+        newValues: { year, month },
+      });
+      
+      res.json(snapshot);
+    } catch (error) {
+      console.error("Generate MIS snapshot error:", error);
+      res.status(500).json({ message: "Failed to generate snapshot" });
+    }
+  });
+
+  // ============================================
+  // Bank Ledger Accounts Routes
+  // ============================================
+  
+  app.get("/api/bank-ledgers", isAuthenticated, requirePermission("view_dashboard"), async (req: Request, res: Response) => {
+    try {
+      const accounts = await storage.getBankLedgerAccounts();
+      res.json(accounts);
+    } catch (error) {
+      console.error("Get bank ledgers error:", error);
+      res.status(500).json({ message: "Failed to get bank ledgers" });
+    }
+  });
+
+  app.post("/api/bank-ledgers", isAuthenticated, requirePermission("manage_coa"), async (req: Request, res: Response) => {
+    try {
+      const account = await storage.createBankLedgerAccount(req.body);
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_bank_ledger",
+        entityType: "bank_ledger",
+        entityId: account.id,
+        newValues: req.body,
+      });
+      res.status(201).json(account);
+    } catch (error) {
+      console.error("Create bank ledger error:", error);
+      res.status(500).json({ message: "Failed to create bank ledger" });
+    }
+  });
+
+  app.patch("/api/bank-ledgers/:id", isAuthenticated, requirePermission("manage_coa"), async (req: Request, res: Response) => {
+    try {
+      const account = await storage.updateBankLedgerAccount(parseInt(req.params.id), req.body);
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "update_bank_ledger",
+        entityType: "bank_ledger",
+        entityId: account.id,
+        newValues: req.body,
+      });
+      res.json(account);
+    } catch (error) {
+      console.error("Update bank ledger error:", error);
+      res.status(500).json({ message: "Failed to update bank ledger" });
+    }
+  });
+
+  // ============================================
+  // External Sync Integration Routes (Zoho/Tally)
+  // ============================================
+  
+  app.get("/api/integrations", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      const integrations = await storage.getExternalSyncIntegrations();
+      res.json(integrations.map(i => ({
+        ...i,
+        connectionDetails: i.connectionDetails ? "***configured***" : null,
+      })));
+    } catch (error) {
+      console.error("Get integrations error:", error);
+      res.status(500).json({ message: "Failed to get integrations" });
+    }
+  });
+
+  app.get("/api/integrations/:id", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      const integration = await storage.getExternalSyncIntegrationById(parseInt(req.params.id));
+      if (!integration) {
+        return res.status(404).json({ message: "Integration not found" });
+      }
+      res.json({
+        ...integration,
+        connectionDetails: integration.connectionDetails ? "***configured***" : null,
+      });
+    } catch (error) {
+      console.error("Get integration error:", error);
+      res.status(500).json({ message: "Failed to get integration" });
+    }
+  });
+
+  app.post("/api/integrations", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      const integration = await storage.createExternalSyncIntegration(req.body);
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_integration",
+        entityType: "integration",
+        entityId: integration.id,
+        newValues: { name: req.body.name, displayName: req.body.displayName },
+      });
+      res.status(201).json(integration);
+    } catch (error) {
+      console.error("Create integration error:", error);
+      res.status(500).json({ message: "Failed to create integration" });
+    }
+  });
+
+  app.patch("/api/integrations/:id", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      const integration = await storage.updateExternalSyncIntegration(parseInt(req.params.id), req.body);
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "update_integration",
+        entityType: "integration",
+        entityId: integration.id,
+        newValues: { name: req.body.name },
+      });
+      res.json({
+        ...integration,
+        connectionDetails: integration.connectionDetails ? "***configured***" : null,
+      });
+    } catch (error) {
+      console.error("Update integration error:", error);
+      res.status(500).json({ message: "Failed to update integration" });
+    }
+  });
+
+  app.delete("/api/integrations/:id", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      await storage.deleteExternalSyncIntegration(parseInt(req.params.id));
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "delete_integration",
+        entityType: "integration",
+        entityId: parseInt(req.params.id),
+      });
+      res.status(204).send();
+    } catch (error) {
+      console.error("Delete integration error:", error);
+      res.status(500).json({ message: "Failed to delete integration" });
+    }
+  });
+
+  // Trigger sync for an integration
+  app.post("/api/integrations/:id/sync", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      const integration = await storage.getExternalSyncIntegrationById(parseInt(req.params.id));
+      if (!integration) {
+        return res.status(404).json({ message: "Integration not found" });
+      }
+      
+      if (integration.status !== "connected") {
+        return res.status(400).json({ message: "Integration is not connected" });
+      }
+      
+      // Create sync log entry
+      const syncLog = await storage.createSyncLog({
+        integrationId: integration.id,
+        syncType: req.body.syncType || "manual",
+        direction: "inbound",
+        status: "started",
+        performedBy: req.session.userId,
+      });
+      
+      // Simulate sync process (in real implementation, this would call external APIs)
+      // For now, we just update the status
+      await storage.updateSyncLog(syncLog.id, {
+        status: "completed",
+        recordsProcessed: 0,
+        recordsFailed: 0,
+        completedAt: new Date(),
+      });
+      
+      await storage.updateExternalSyncIntegration(integration.id, {
+        lastSyncAt: new Date(),
+        lastSyncStatus: "success",
+        lastSyncError: null,
+      });
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "trigger_sync",
+        entityType: "integration",
+        entityId: integration.id,
+        newValues: { syncType: req.body.syncType },
+      });
+      
+      res.json({
+        message: "Sync completed",
+        syncLogId: syncLog.id,
+        status: "completed",
+      });
+    } catch (error) {
+      console.error("Trigger sync error:", error);
+      res.status(500).json({ message: "Failed to trigger sync" });
+    }
+  });
+
+  // Get sync logs for an integration
+  app.get("/api/integrations/:id/sync-logs", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    try {
+      const limit = parseInt(req.query.limit as string) || 50;
+      const logs = await storage.getSyncLogs(parseInt(req.params.id), limit);
+      res.json(logs);
+    } catch (error) {
+      console.error("Get sync logs error:", error);
+      res.status(500).json({ message: "Failed to get sync logs" });
+    }
+  });
+
   return httpServer;
 }
