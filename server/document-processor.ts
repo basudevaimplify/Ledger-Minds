@@ -1,5 +1,7 @@
 import OpenAI from "openai";
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
 import { storage } from "./storage";
 import type { Document, ExtractedDocumentData, InsertDocument } from "@shared/schema";
 
@@ -7,6 +9,31 @@ const openai = new OpenAI({
   apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
   baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
 });
+
+const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"];
+const PDF_EXTENSION = ".pdf";
+
+function isImageFile(fileName: string): boolean {
+  const ext = path.extname(fileName).toLowerCase();
+  return IMAGE_EXTENSIONS.includes(ext);
+}
+
+function isPdfFile(fileName: string): boolean {
+  return path.extname(fileName).toLowerCase() === PDF_EXTENSION;
+}
+
+function getImageMimeType(fileName: string): string {
+  const ext = path.extname(fileName).toLowerCase();
+  const mimeTypes: Record<string, string> = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+  };
+  return mimeTypes[ext] || "image/jpeg";
+}
 
 const DOCUMENT_TYPES = [
   "vendor_invoice",
@@ -22,6 +49,13 @@ const DOCUMENT_TYPES = [
 ] as const;
 
 type DocumentType = typeof DOCUMENT_TYPES[number];
+
+interface OCRResult {
+  extractedText: string;
+  confidence: number;
+  language: string;
+  pageCount: number;
+}
 
 interface ClassificationResult {
   documentType: DocumentType;
@@ -51,6 +85,208 @@ export function calculateFileHash(buffer: Buffer): string {
 export async function checkForDuplicates(fileHash: string): Promise<Document | null> {
   const existingDocs = await storage.getDocumentByHash(fileHash);
   return existingDocs || null;
+}
+
+export async function performOCR(
+  fileName: string,
+  filePath: string,
+  fileBuffer?: Buffer
+): Promise<OCRResult> {
+  if (!isImageFile(fileName)) {
+    return {
+      extractedText: "",
+      confidence: 0,
+      language: "unknown",
+      pageCount: 0,
+    };
+  }
+
+  try {
+    let imageData: string;
+    
+    if (fileBuffer && fileBuffer.length > 0) {
+      imageData = fileBuffer.toString("base64");
+    } else if (filePath && fs.existsSync(filePath)) {
+      const buffer = fs.readFileSync(filePath);
+      imageData = buffer.toString("base64");
+    } else {
+      throw new Error("No valid image data available");
+    }
+
+    const mimeType = getImageMimeType(fileName);
+    const imageUrl = `data:${mimeType};base64,${imageData}`;
+
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o",
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `You are an OCR specialist. Extract ALL text from this document image exactly as it appears.
+
+Instructions:
+1. Extract every piece of text visible in the image
+2. Preserve the layout structure as much as possible (use line breaks)
+3. Include all numbers, dates, amounts, addresses, and reference codes
+4. For tables, format them in a readable way with | separators
+5. Note any handwritten text you can read
+
+After extracting the text, provide a JSON response with:
+{
+  "extractedText": "the complete extracted text here",
+  "confidence": 0-100 (how confident you are in the accuracy),
+  "language": "detected language (e.g., English, Spanish)",
+  "pageCount": 1
+}
+
+Be thorough - this text will be used for financial document processing.`,
+            },
+            {
+              type: "image_url",
+              image_url: {
+                url: imageUrl,
+                detail: "high",
+              },
+            },
+          ],
+        },
+      ],
+      response_format: { type: "json_object" },
+      max_completion_tokens: 4000,
+    });
+
+    const result = JSON.parse(response.choices[0]?.message?.content || "{}");
+    
+    return {
+      extractedText: result.extractedText || "",
+      confidence: Math.min(100, Math.max(0, result.confidence || 0)),
+      language: result.language || "English",
+      pageCount: result.pageCount || 1,
+    };
+  } catch (error: any) {
+    console.error("OCR error:", error);
+    throw new Error(`OCR processing failed: ${error.message || "Unknown error"}`);
+  }
+}
+
+export async function extractDataFromImage(
+  fileName: string,
+  filePath: string,
+  fileBuffer?: Buffer
+): Promise<{ classification: ClassificationResult; extraction: ExtractionResult }> {
+  if (!isImageFile(fileName)) {
+    throw new Error("Not an image file");
+  }
+
+  try {
+    let imageData: string;
+    
+    if (fileBuffer && fileBuffer.length > 0) {
+      imageData = fileBuffer.toString("base64");
+    } else if (filePath && fs.existsSync(filePath)) {
+      const buffer = fs.readFileSync(filePath);
+      imageData = buffer.toString("base64");
+    } else {
+      throw new Error("No valid image data available");
+    }
+
+    const mimeType = getImageMimeType(fileName);
+    const imageUrl = `data:${mimeType};base64,${imageData}`;
+
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o",
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `You are an expert document processor for an accounting system. Analyze this document image and extract structured financial data.
+
+STEP 1: CLASSIFY the document into one of these categories:
+- vendor_invoice: Invoice from a vendor/supplier
+- customer_invoice: Invoice to be sent to a customer
+- receipt: Proof of payment or purchase receipt
+- bank_statement: Bank account statement
+- credit_note: Credit memo or refund document
+- purchase_order: Purchase order document
+- expense_receipt: Employee expense receipt
+- payment_confirmation: Payment confirmation
+- contract: Legal agreement
+- unknown: Cannot determine
+
+STEP 2: EXTRACT all relevant data from the document.
+
+Respond with a JSON object:
+{
+  "classification": {
+    "documentType": "category_name",
+    "confidence": 0-100,
+    "reasoning": "why you classified it this way"
+  },
+  "extraction": {
+    "vendor": { "name": "...", "taxId": "...", "address": "..." },
+    "customer": { "name": "...", "taxId": "...", "address": "..." },
+    "invoiceNumber": "...",
+    "date": "YYYY-MM-DD",
+    "dueDate": "YYYY-MM-DD",
+    "subtotal": 0.00,
+    "taxAmount": 0.00,
+    "totalAmount": 0.00,
+    "currency": "USD",
+    "lineItems": [
+      { "description": "...", "quantity": 1, "unitPrice": 0, "amount": 0 }
+    ],
+    "bankDetails": { "accountNumber": "...", "routingNumber": "...", "bankName": "..." },
+    "reference": "...",
+    "notes": "...",
+    "rawText": "all text visible in the document"
+  },
+  "confidence": 0-100,
+  "missingFields": ["list of important fields not found"],
+  "clarificationQuestions": ["questions if data is ambiguous"]
+}
+
+Use null for fields you cannot find. For amounts, use numbers without currency symbols. For dates, use ISO format (YYYY-MM-DD).`,
+            },
+            {
+              type: "image_url",
+              image_url: {
+                url: imageUrl,
+                detail: "high",
+              },
+            },
+          ],
+        },
+      ],
+      response_format: { type: "json_object" },
+      max_completion_tokens: 4000,
+    });
+
+    const result = JSON.parse(response.choices[0]?.message?.content || "{}");
+    
+    const classification: ClassificationResult = {
+      documentType: DOCUMENT_TYPES.includes(result.classification?.documentType) 
+        ? result.classification.documentType 
+        : "unknown",
+      confidence: Math.min(100, Math.max(0, result.classification?.confidence || 0)),
+      reasoning: result.classification?.reasoning || "",
+    };
+
+    const extraction: ExtractionResult = {
+      data: result.extraction || {},
+      confidence: Math.min(100, Math.max(0, result.confidence || 0)),
+      missingFields: result.missingFields || [],
+      clarificationQuestions: result.clarificationQuestions || [],
+    };
+
+    return { classification, extraction };
+  } catch (error) {
+    console.error("Image extraction error:", error);
+    throw error;
+  }
 }
 
 export async function classifyDocument(fileName: string, fileContent: string): Promise<ClassificationResult> {
@@ -215,12 +451,37 @@ function determineRecommendedAction(
 export async function processDocument(
   fileName: string,
   fileContent: string,
-  fileBuffer: Buffer
+  fileBuffer: Buffer,
+  filePath?: string
 ): Promise<ProcessingResult> {
-  const classification = await classifyDocument(fileName, fileContent);
-  
-  const extraction = await extractDocumentData(fileName, fileContent, classification.documentType);
-  extraction.data.rawText = fileContent.slice(0, 5000);
+  let classification: ClassificationResult;
+  let extraction: ExtractionResult;
+
+  // Use vision API for image files
+  if (isImageFile(fileName) && (fileBuffer.length > 0 || (filePath && fs.existsSync(filePath)))) {
+    try {
+      console.log(`Processing image file with vision API: ${fileName}`);
+      const visionResult = await extractDataFromImage(fileName, filePath || "", fileBuffer);
+      classification = visionResult.classification;
+      extraction = visionResult.extraction;
+      
+      // If extraction didn't get rawText, run OCR separately
+      if (!extraction.data.rawText) {
+        const ocrResult = await performOCR(fileName, filePath || "", fileBuffer);
+        extraction.data.rawText = ocrResult.extractedText;
+      }
+    } catch (error) {
+      console.error("Vision processing failed, falling back to text-based processing:", error);
+      classification = await classifyDocument(fileName, fileContent);
+      extraction = await extractDocumentData(fileName, fileContent, classification.documentType);
+      extraction.data.rawText = fileContent.slice(0, 5000);
+    }
+  } else {
+    // Text-based processing for non-image files
+    classification = await classifyDocument(fileName, fileContent);
+    extraction = await extractDocumentData(fileName, fileContent, classification.documentType);
+    extraction.data.rawText = fileContent.slice(0, 5000);
+  }
   
   const { action, entityType } = determineRecommendedAction(classification, extraction);
   const overallConfidence = (classification.confidence + extraction.confidence) / 2;
@@ -233,6 +494,9 @@ export async function processDocument(
     suggestedEntityType: entityType,
   };
 }
+
+// Export helper functions for external use
+export { isImageFile, isPdfFile };
 
 export async function createDraftFromDocument(
   document: Document,

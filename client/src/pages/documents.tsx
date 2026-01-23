@@ -15,6 +15,8 @@ import {
   Trash2,
   FileWarning,
   Sparkles,
+  ScanText,
+  FileImage,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -188,6 +190,40 @@ export default function Documents() {
       toast({ title: "Document deleted" });
     },
   });
+
+  const ocrMutation = useMutation({
+    mutationFn: async (docId: number) => {
+      const res = await apiRequest("POST", `/api/documents/${docId}/ocr`);
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/documents"] });
+      toast({
+        title: "OCR Complete",
+        description: data.message || `Extracted text with ${data.ocrResult?.confidence}% confidence`,
+      });
+      if (selectedDocument) {
+        const updatedExtractedData = {
+          ...(selectedDocument.extractedData || {}),
+          rawText: data.ocrResult?.extractedText,
+          ocrConfidence: data.ocrResult?.confidence,
+          ocrLanguage: data.ocrResult?.language,
+        };
+        setSelectedDocument({
+          ...selectedDocument,
+          extractedData: updatedExtractedData as any,
+        });
+      }
+    },
+    onError: (error: Error) => {
+      toast({ title: "OCR failed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const isImageDocument = (doc: Document) => {
+    const imageTypes = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp"];
+    return doc.fileType && imageTypes.includes(doc.fileType);
+  };
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -407,6 +443,10 @@ export default function Documents() {
                 label: "Classify with AI",
                 onClick: () => processMutation.mutate(doc.id),
               }] : []),
+              ...(isImageDocument(doc) ? [{
+                label: "Extract Text (OCR)",
+                onClick: () => ocrMutation.mutate(doc.id),
+              }] : []),
               ...(doc.status === "classified" || doc.status === "reviewed" ? [{
                 label: "Link to Record",
                 onClick: () => {
@@ -482,10 +522,36 @@ export default function Documents() {
               )}
 
               {selectedDocument.extractedData && (
-                <div>
-                  <Label className="text-muted-foreground">Extracted Data</Label>
-                  <div className="mt-1 p-3 bg-muted rounded-md text-sm font-mono overflow-auto max-h-64">
-                    <pre>{JSON.stringify(selectedDocument.extractedData, null, 2)}</pre>
+                <div className="space-y-3">
+                  {(selectedDocument.extractedData as any).rawText && (
+                    <div>
+                      <Label className="text-muted-foreground flex items-center gap-2">
+                        <ScanText className="h-4 w-4" />
+                        Extracted Text (OCR)
+                        {(selectedDocument.extractedData as any).ocrConfidence && (
+                          <Badge variant="outline" className="ml-2">
+                            {(selectedDocument.extractedData as any).ocrConfidence}% confidence
+                          </Badge>
+                        )}
+                      </Label>
+                      <div className="mt-1 p-3 bg-muted rounded-md text-sm overflow-auto max-h-48 whitespace-pre-wrap">
+                        {(selectedDocument.extractedData as any).rawText}
+                      </div>
+                    </div>
+                  )}
+                  <div>
+                    <Label className="text-muted-foreground">Structured Data</Label>
+                    <div className="mt-1 p-3 bg-muted rounded-md text-sm font-mono overflow-auto max-h-64">
+                      <pre>{JSON.stringify(
+                        Object.fromEntries(
+                          Object.entries(selectedDocument.extractedData as any).filter(
+                            ([key]) => !["rawText", "ocrConfidence", "ocrLanguage"].includes(key)
+                          )
+                        ),
+                        null,
+                        2
+                      )}</pre>
+                    </div>
                   </div>
                 </div>
               )}
@@ -516,13 +582,14 @@ export default function Documents() {
             </div>
           )}
 
-          <DialogFooter className="gap-2">
+          <DialogFooter className="gap-2 flex-wrap">
             {selectedDocument?.status === "pending" && (
               <Button
                 onClick={() => {
                   processMutation.mutate(selectedDocument.id);
                 }}
                 disabled={processMutation.isPending}
+                data-testid="button-classify-ai"
               >
                 {processMutation.isPending ? (
                   <>
@@ -533,6 +600,26 @@ export default function Documents() {
                   <>
                     <Sparkles className="h-4 w-4 mr-2" />
                     Classify with AI
+                  </>
+                )}
+              </Button>
+            )}
+            {selectedDocument && isImageDocument(selectedDocument) && (
+              <Button
+                variant="outline"
+                onClick={() => ocrMutation.mutate(selectedDocument.id)}
+                disabled={ocrMutation.isPending}
+                data-testid="button-ocr"
+              >
+                {ocrMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Extracting Text...
+                  </>
+                ) : (
+                  <>
+                    <ScanText className="h-4 w-4 mr-2" />
+                    Extract Text (OCR)
                   </>
                 )}
               </Button>

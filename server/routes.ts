@@ -3192,9 +3192,17 @@ Keep it brief, professional, and courteous.`;
       await storage.updateDocument(doc.id, { status: "classifying" });
 
       let fileContent = "";
+      let fileBuffer = Buffer.from("");
+      
       if (doc.filePath && fs.existsSync(doc.filePath)) {
+        // Read the file buffer for image processing
+        fileBuffer = fs.readFileSync(doc.filePath);
+        
         if (doc.fileType === "text/csv" || doc.fileType.includes("text")) {
-          fileContent = fs.readFileSync(doc.filePath, "utf-8");
+          fileContent = fileBuffer.toString("utf-8");
+        } else if (doc.fileType.startsWith("image/")) {
+          // For images, we'll use vision API - pass minimal text context
+          fileContent = `[Image file: ${doc.fileName}] Processing with vision API.`;
         } else {
           fileContent = `[Binary file: ${doc.fileName}] Please classify based on the filename and any metadata available.`;
         }
@@ -3202,7 +3210,7 @@ Keep it brief, professional, and courteous.`;
         fileContent = `[File not accessible] Filename: ${doc.fileName}`;
       }
 
-      const result = await processDocument(doc.fileName, fileContent, Buffer.from(""));
+      const result = await processDocument(doc.fileName, fileContent, fileBuffer, doc.filePath || undefined);
 
       const similarDocs = await findSimilarDocuments(result.extraction.data);
       const isDuplicate = similarDocs.length > 0;
@@ -3285,6 +3293,68 @@ Keep it brief, professional, and courteous.`;
       newValues: { linkedTo: `${entityType}:${entityId}` },
     });
     res.json(updatedDoc);
+  });
+
+  // OCR endpoint - extract text from image documents
+  app.post("/api/documents/:id/ocr", isAuthenticated, requireAnyPermission("create_bills", "create_invoices", "config"), async (req: Request, res: Response) => {
+    try {
+      const doc = await storage.getDocumentById(parseInt(req.params.id));
+      if (!doc) {
+        return res.status(404).json({ message: "Document not found" });
+      }
+
+      // Check document ACL
+      const docAccessRoles = doc.accessRoles || [];
+      if (docAccessRoles.length > 0 && !checkDocumentAccess(docAccessRoles, req.session.roleName || null)) {
+        return res.status(403).json({ message: "Access denied: insufficient document permissions" });
+      }
+
+      if (!doc.filePath || !fs.existsSync(doc.filePath)) {
+        return res.status(400).json({ message: "Document file not found" });
+      }
+
+      const { isImageFile, performOCR } = await import("./document-processor");
+      
+      if (!isImageFile(doc.fileName)) {
+        return res.status(400).json({ message: "OCR is only available for image files (JPG, PNG, etc.)" });
+      }
+
+      const fileBuffer = fs.readFileSync(doc.filePath);
+      const ocrResult = await performOCR(doc.fileName, doc.filePath, fileBuffer);
+
+      // Update document with extracted text
+      const currentExtractedData = (doc.extractedData || {}) as any;
+      const updatedExtractedData = {
+        ...currentExtractedData,
+        rawText: ocrResult.extractedText,
+        ocrConfidence: ocrResult.confidence,
+        ocrLanguage: ocrResult.language,
+      };
+
+      await storage.updateDocument(doc.id, {
+        extractedData: updatedExtractedData,
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "ocr_document",
+        entityType: "document",
+        entityId: doc.id,
+        newValues: { 
+          ocrConfidence: ocrResult.confidence,
+          textLength: ocrResult.extractedText.length 
+        },
+      });
+
+      res.json({
+        success: true,
+        ocrResult,
+        message: `Extracted ${ocrResult.extractedText.length} characters with ${ocrResult.confidence}% confidence`,
+      });
+    } catch (error: any) {
+      console.error("OCR error:", error);
+      res.status(500).json({ message: error.message || "OCR processing failed" });
+    }
   });
 
   app.post("/api/documents/:id/review", isAuthenticated, requirePermission("review"), async (req: Request, res: Response) => {
