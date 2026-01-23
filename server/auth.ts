@@ -3,7 +3,7 @@ import session from "express-session";
 import connectPg from "connect-pg-simple";
 import bcrypt from "bcryptjs";
 import { db } from "./db";
-import { users, sessions, ROLE_PERMISSIONS, type RoleName } from "@shared/schema";
+import { users, sessions, roles, ROLE_PERMISSIONS, type RoleName } from "@shared/schema";
 import { eq } from "drizzle-orm";
 
 declare module "express-session" {
@@ -271,18 +271,25 @@ export function registerAuthRoutes(app: Express) {
     });
   });
 
-  // Get available roles
-  app.get("/api/auth/roles", (req: Request, res: Response) => {
-    const roles = [
-      { id: 1, name: "finance_admin", displayName: "Finance Admin/Controller" },
-      { id: 2, name: "finance_approver", displayName: "Finance Approver" },
-      { id: 3, name: "project_owner", displayName: "Project Owner/Delivery Manager" },
-      { id: 4, name: "sales_crm_owner", displayName: "Sales/CRM Owner" },
-      { id: 5, name: "leadership", displayName: "Leadership" },
-      { id: 6, name: "investor", displayName: "Investor" },
-      { id: 7, name: "platform_admin", displayName: "Platform Admin" },
-      { id: 8, name: "employee", displayName: "Employee" },
-    ];
-    res.json(roles);
+  // Get available roles from database
+  app.get("/api/auth/roles", async (req: Request, res: Response) => {
+    try {
+      const dbRoles = await db.select({
+        id: roles.id,
+        name: roles.name,
+        description: roles.description,
+      }).from(roles).orderBy(roles.id);
+      
+      const formattedRoles = dbRoles.map(role => ({
+        id: role.id,
+        name: role.name,
+        displayName: role.description || role.name,
+      }));
+      
+      res.json(formattedRoles);
+    } catch (error) {
+      console.error("Error fetching roles:", error);
+      res.status(500).json({ message: "Failed to fetch roles" });
+    }
   });
 }
