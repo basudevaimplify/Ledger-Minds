@@ -68,7 +68,17 @@ The platform offers a comprehensive suite of accounting features accessible prim
   - Database tables: `externalSyncIntegrations`, `syncLogs`, `bankLedgerAccounts`, `misMonthlySnapshots`
 
 ## Documentation
-- **Features by Persona**: See `docs/features-by-persona.md` for a comprehensive list of all platform features organized by user role/persona.
+- **Documentation Index**: See `docs/README.md` for all available documentation
+- **Features by Persona**: See `docs/features-by-persona.md` for a comprehensive list of all platform features organized by user role/persona
+- **User Guides**: Role-specific user guides available in `docs/`:
+  - `user-guide-finance-admin.md` - Finance Admin/Controller
+  - `user-guide-finance-approver.md` - Finance Approver
+  - `user-guide-project-owner.md` - Project Owner/Delivery Manager
+  - `user-guide-sales-crm.md` - Sales/CRM Owner
+  - `user-guide-leadership.md` - Leadership
+  - `user-guide-investor.md` - Investor
+  - `user-guide-platform-admin.md` - Platform Admin
+  - `user-guide-employee.md` - Employee
 
 ## External Dependencies
 - **OpenAI GPT-4o**: For AI capabilities (via Replit AI Integrations).
