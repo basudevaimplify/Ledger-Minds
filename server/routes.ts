@@ -2436,6 +2436,221 @@ Keep it brief, professional, and courteous.`;
     }
   });
 
+  // Self-transfer detection endpoints
+  app.get("/api/bank-transactions/self-transfer-suggestions", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const { findSelfTransferPairs } = await import("./bookkeeping-automation");
+      const matches = await findSelfTransferPairs(3);
+      res.json({ suggestions: matches });
+    } catch (error) {
+      console.error("Self-transfer detection error:", error);
+      res.status(500).json({ message: "Failed to detect self-transfers" });
+    }
+  });
+
+  app.post("/api/bank-transactions/pair-self-transfer", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const pairSchema = z.object({
+        transaction1Id: z.number().int().positive(),
+        transaction2Id: z.number().int().positive(),
+        transferType: z.enum(["internal", "interbank", "cash_deposit", "cash_withdrawal"]).optional().default("internal"),
+      });
+      
+      const validated = pairSchema.parse(req.body);
+      const { pairSelfTransfers } = await import("./bookkeeping-automation");
+      
+      const result = await pairSelfTransfers(validated.transaction1Id, validated.transaction2Id, validated.transferType);
+      if (!result.success) {
+        return res.status(400).json({ message: result.error });
+      }
+
+      // Return the updated transactions
+      const tx1 = await storage.getBankTransactionById(validated.transaction1Id);
+      const tx2 = await storage.getBankTransactionById(validated.transaction2Id);
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "pair_self_transfer",
+        entityType: "bank_transaction",
+        entityId: validated.transaction1Id,
+        newValues: { pairedWith: validated.transaction2Id, transferType: validated.transferType },
+      });
+
+      res.json({ success: true, message: "Transactions paired as self-transfer", transactions: [tx1, tx2] });
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid input", errors: error.errors });
+      }
+      console.error("Pair self-transfer error:", error);
+      res.status(500).json({ message: "Failed to pair self-transfer" });
+    }
+  });
+
+  app.post("/api/bank-transactions/run-self-transfer-detection", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const { runSelfTransferDetection } = await import("./bookkeeping-automation");
+      const result = await runSelfTransferDetection();
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "run_self_transfer_detection",
+        entityType: "system",
+        entityId: 0,
+        newValues: result,
+      });
+
+      res.json(result);
+    } catch (error) {
+      console.error("Self-transfer detection error:", error);
+      res.status(500).json({ message: "Failed to run self-transfer detection" });
+    }
+  });
+
+  // Tax categorization endpoints (TDS & GST) - require reconciliation permission for compliance operations
+  app.get("/api/tax/categories", isAuthenticated, requireAnyPermission("manage_reconciliation", "view_ledger"), async (req: Request, res: Response) => {
+    try {
+      const { TDS_CATEGORIES, GST_CATEGORIES, COMMON_SAC_CODES } = await import("./bookkeeping-automation");
+      res.json({ 
+        tds: TDS_CATEGORIES, 
+        gst: GST_CATEGORIES,
+        sacCodes: COMMON_SAC_CODES
+      });
+    } catch (error) {
+      console.error("Tax categories error:", error);
+      res.status(500).json({ message: "Failed to get tax categories" });
+    }
+  });
+
+  app.post("/api/bank-transactions/:id/categorize-tax", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const transactionId = parseInt(req.params.id);
+      
+      const taxCategorySchema = z.object({
+        taxCategory: z.string().nullable().optional(),
+        tdsRate: z.number().min(0).max(100).nullable().optional(),
+        tdsAmount: z.number().min(0).nullable().optional(),
+        gstRate: z.number().min(0).max(100).nullable().optional(),
+        gstAmount: z.number().min(0).nullable().optional(),
+        hsnSacCode: z.string().nullable().optional(),
+        ledgerAccountId: z.number().int().positive().nullable().optional(),
+      });
+      
+      const validated = taxCategorySchema.parse(req.body);
+
+      const transaction = await storage.getBankTransactionById(transactionId);
+      if (!transaction) {
+        return res.status(404).json({ message: "Transaction not found" });
+      }
+
+      const updated = await storage.updateBankTransaction(transactionId, {
+        taxCategory: validated.taxCategory || null,
+        tdsRate: validated.tdsRate ? String(validated.tdsRate) : null,
+        tdsAmount: validated.tdsAmount ? String(validated.tdsAmount) : null,
+        gstRate: validated.gstRate ? String(validated.gstRate) : null,
+        gstAmount: validated.gstAmount ? String(validated.gstAmount) : null,
+        hsnSacCode: validated.hsnSacCode || null,
+        ledgerAccountId: validated.ledgerAccountId || null,
+      });
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "categorize_tax",
+        entityType: "bank_transaction",
+        entityId: transactionId,
+        oldValues: { taxCategory: transaction.taxCategory },
+        newValues: { taxCategory, tdsRate, gstRate },
+      });
+
+      res.json(updated);
+    } catch (error) {
+      console.error("Tax categorization error:", error);
+      res.status(500).json({ message: "Failed to categorize tax" });
+    }
+  });
+
+  app.post("/api/bank-transactions/:id/suggest-tax", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const transactionId = parseInt(req.params.id);
+      const transaction = await storage.getBankTransactionById(transactionId);
+      if (!transaction) {
+        return res.status(404).json({ message: "Transaction not found" });
+      }
+
+      const { suggestTaxCategory } = await import("./bookkeeping-automation");
+      const suggestion = suggestTaxCategory(
+        transaction.description || "",
+        Math.abs(parseFloat(transaction.amount)),
+        transaction.type as "debit" | "credit"
+      );
+      suggestion.transactionId = transactionId;
+
+      res.json(suggestion);
+    } catch (error) {
+      console.error("Tax suggestion error:", error);
+      res.status(500).json({ message: "Failed to suggest tax category" });
+    }
+  });
+
+  app.post("/api/bank-transactions/auto-categorize-tax", isAuthenticated, requirePermission("manage_reconciliation"), async (req: Request, res: Response) => {
+    try {
+      const { autoCategorizeTaxTransactions } = await import("./bookkeeping-automation");
+      const result = await autoCategorizeTaxTransactions();
+
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "auto_categorize_tax",
+        entityType: "system",
+        entityId: 0,
+        newValues: { categorized: result.categorized, suggestionsCount: result.suggestions.length },
+      });
+
+      res.json(result);
+    } catch (error) {
+      console.error("Auto-categorize tax error:", error);
+      res.status(500).json({ message: "Failed to auto-categorize tax" });
+    }
+  });
+
+  app.post("/api/tax/calculate-tds", isAuthenticated, requireAnyPermission("manage_reconciliation", "view_ledger"), async (req: Request, res: Response) => {
+    try {
+      const tdsCalcSchema = z.object({
+        amount: z.number().positive(),
+        category: z.string(),
+        isIndividual: z.boolean().optional().default(false),
+      });
+      const validated = tdsCalcSchema.parse(req.body);
+      const { calculateTDS } = await import("./bookkeeping-automation");
+      const result = calculateTDS(validated.amount, validated.category as any, validated.isIndividual);
+      res.json(result);
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid input", errors: error.errors });
+      }
+      console.error("TDS calculation error:", error);
+      res.status(500).json({ message: "Failed to calculate TDS" });
+    }
+  });
+
+  app.post("/api/tax/calculate-gst", isAuthenticated, requireAnyPermission("manage_reconciliation", "view_ledger"), async (req: Request, res: Response) => {
+    try {
+      const gstCalcSchema = z.object({
+        amount: z.number().positive(),
+        rate: z.number().min(0).max(100),
+        isInclusive: z.boolean().optional().default(false),
+      });
+      const validated = gstCalcSchema.parse(req.body);
+      const { calculateGST } = await import("./bookkeeping-automation");
+      const result = calculateGST(validated.amount, validated.rate, validated.isInclusive);
+      res.json(result);
+    } catch (error: any) {
+      if (error.name === "ZodError") {
+        return res.status(400).json({ message: "Invalid input", errors: error.errors });
+      }
+      console.error("GST calculation error:", error);
+      res.status(500).json({ message: "Failed to calculate GST" });
+    }
+  });
+
   // Close Cycles
   // Period Close - requires manage_close or close permission
   app.get("/api/close-cycles", isAuthenticated, requireAnyPermission("manage_close", "close"), async (req: Request, res: Response) => {

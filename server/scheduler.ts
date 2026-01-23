@@ -76,6 +76,18 @@ const JOBS: JobDefinition[] = [
     description: "Check for significant budget variances",
     handler: checkBudgetVariances,
   },
+  {
+    name: "detect_self_transfers",
+    schedule: "30 2 * * *", // Daily at 2:30 AM (after auto-match)
+    description: "Detect and pair self-transfers between company accounts",
+    handler: detectSelfTransfers,
+  },
+  {
+    name: "auto_categorize_tax",
+    schedule: "0 3 * * *", // Daily at 3 AM
+    description: "Auto-categorize bank transactions for TDS/GST compliance",
+    handler: autoCategorizeTax,
+  },
 ];
 
 function filterByRoles(users: UserWithRoles[], allowedRoles: string[]): UserWithRoles[] {
@@ -330,6 +342,72 @@ async function checkBudgetVariances() {
   }
   
   console.log("[Scheduler] Completed budget variance check");
+}
+
+async function detectSelfTransfers() {
+  console.log("[Scheduler] Running detect_self_transfers job");
+  
+  try {
+    const { runSelfTransferDetection } = await import("./bookkeeping-automation");
+    const result = await runSelfTransferDetection();
+    
+    if (result.pairsMade > 0) {
+      const users = await getUsersWithRoles();
+      const financeAdmins = filterByRoles(users, ["finance_admin"]);
+      
+      for (const admin of financeAdmins) {
+        const notification: InsertNotification = {
+          userId: admin.id,
+          type: "reconciliation_pending",
+          title: `${result.pairsMade} self-transfers detected`,
+          message: `Found ${result.pairsFound} potential self-transfers, auto-paired ${result.pairsMade} high-confidence matches.`,
+          priority: "normal",
+          entityType: "system",
+          entityId: 0,
+          actionUrl: "/reconciliation",
+        };
+        await storage.createNotification(notification);
+      }
+    }
+    
+    console.log(`[Scheduler] Self-transfer detection complete: ${result.pairsFound} found, ${result.pairsMade} paired`);
+  } catch (error) {
+    console.error("[Scheduler] Self-transfer detection error:", error);
+    throw error;
+  }
+}
+
+async function autoCategorizeTax() {
+  console.log("[Scheduler] Running auto_categorize_tax job");
+  
+  try {
+    const { autoCategorizeTaxTransactions } = await import("./bookkeeping-automation");
+    const result = await autoCategorizeTaxTransactions();
+    
+    if (result.categorized > 0 || result.suggestions.length > 0) {
+      const users = await getUsersWithRoles();
+      const financeAdmins = filterByRoles(users, ["finance_admin"]);
+      
+      for (const admin of financeAdmins) {
+        const notification: InsertNotification = {
+          userId: admin.id,
+          type: "compliance_due",
+          title: `Tax categorization: ${result.categorized} auto-applied`,
+          message: `Auto-categorized ${result.categorized} transactions. ${result.suggestions.length} pending review for TDS/GST compliance.`,
+          priority: result.suggestions.length > 10 ? "high" : "normal",
+          entityType: "system",
+          entityId: 0,
+          actionUrl: "/reconciliation",
+        };
+        await storage.createNotification(notification);
+      }
+    }
+    
+    console.log(`[Scheduler] Tax categorization complete: ${result.categorized} auto-categorized, ${result.suggestions.length} suggestions`);
+  } catch (error) {
+    console.error("[Scheduler] Tax categorization error:", error);
+    throw error;
+  }
 }
 
 async function initializeJobsInDatabase() {

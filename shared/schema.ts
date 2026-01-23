@@ -359,8 +359,20 @@ export const bankTransactions = pgTable("bank_transactions", {
   reference: text("reference"),
   amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
   type: text("type").notNull(), // debit, credit
-  matchStatus: text("match_status").default("unmatched").notNull(), // unmatched, matched, exception
+  matchStatus: text("match_status").default("unmatched").notNull(), // unmatched, matched, exception, self_transfer
   matchedPaymentId: integer("matched_payment_id").references(() => payments.id),
+  // Self-transfer detection fields
+  isSelfTransfer: boolean("is_self_transfer").default(false),
+  pairedTransactionId: integer("paired_transaction_id"), // Reference to the matching transaction in another account
+  transferType: text("transfer_type"), // internal, interbank, cash_deposit, cash_withdrawal
+  // India tax compliance fields (TDS & GST)
+  taxCategory: text("tax_category"), // tds_194c, tds_194j, tds_194h, tds_194i, gst_18, gst_12, gst_5, gst_exempt, no_tax
+  tdsRate: decimal("tds_rate", { precision: 5, scale: 2 }), // TDS percentage applied
+  tdsAmount: decimal("tds_amount", { precision: 15, scale: 2 }), // TDS withheld amount
+  gstRate: decimal("gst_rate", { precision: 5, scale: 2 }), // GST percentage
+  gstAmount: decimal("gst_amount", { precision: 15, scale: 2 }), // GST amount
+  hsnSacCode: text("hsn_sac_code"), // HSN/SAC code for GST
+  ledgerAccountId: integer("ledger_account_id").references(() => chartOfAccounts.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
