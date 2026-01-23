@@ -322,4 +322,24 @@ export function registerAuthRoutes(app: Express) {
       res.status(500).json({ message: "Failed to fetch roles" });
     }
   });
+
+  // Get all users (Platform Admin only)
+  app.get("/api/users", isAuthenticated, requirePermission("manage_users"), async (req: Request, res: Response) => {
+    try {
+      const allUsers = await db.select({
+        id: users.id,
+        username: users.username,
+        email: users.email,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        roleId: users.roleId,
+        createdAt: users.createdAt,
+      }).from(users).orderBy(users.createdAt);
+      
+      res.json(allUsers);
+    } catch (error) {
+      console.error("Error fetching users:", error);
+      res.status(500).json({ message: "Failed to fetch users" });
+    }
+  });
 }
