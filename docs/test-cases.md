@@ -233,6 +233,101 @@
 | AUD-U05 | Export to CSV | Filter params | CSV file |
 | AUD-U06 | Old/new value comparison | Log ID | Values displayed |
 
+### 1.20 GST Reconciliation
+
+| ID | Test Case | Input | Expected Output |
+|----|-----------|-------|-----------------|
+| GST-U01 | Parse GSTR-2B JSON (B2B section) | Valid JSON | Invoices extracted correctly |
+| GST-U02 | Parse GSTR-2B JSON (CDNR section) | Valid JSON | Credit/debit notes extracted |
+| GST-U03 | Parse GSTR-2A JSON | Valid JSON | Invoices extracted correctly |
+| GST-U04 | Invalid JSON format | Malformed JSON | Validation error |
+| GST-U05 | Levenshtein distance calculation | Two strings | Correct edit distance |
+| GST-U06 | Fuzzy match invoice numbers | Similar invoices | Match found with tolerance |
+| GST-U07 | Exact match invoice numbers | Identical invoices | Exact match found |
+| GST-U08 | Prefix match invoice numbers | INV-001 vs 001 | Prefix match found |
+| GST-U09 | Date tolerance matching (±3 days) | Dates within range | Match found |
+| GST-U10 | Date tolerance matching (outside range) | Dates > 3 days apart | No match |
+| GST-U11 | Amount tolerance matching (±1%) | Amounts within 1% | Match found |
+| GST-U12 | Amount tolerance matching (outside range) | Amounts > 1% apart | No match |
+| GST-U13 | Identify missing in GSTR | GSTR has extra | Records flagged correctly |
+| GST-U14 | Identify missing in books | Books have extra | Records flagged correctly |
+| GST-U15 | Set ITC status to claimed | Item ID, status | Status updated, audit logged |
+| GST-U16 | Set ITC status to not_claimed | Item ID, status | Status updated |
+| GST-U17 | Set ITC status to reversed | Item ID, status | Status updated |
+| GST-U18 | Set ITC status to ineligible | Item ID, status | Status updated |
+| GST-U19 | Calculate Table 4 eligible ITC | Reconciliation items | Correct CGST/SGST/IGST breakdown |
+| GST-U20 | Calculate Table 4 ineligible ITC | Ineligible items | Correct calculation |
+| GST-U21 | Calculate Table 4 reversed ITC | Reversed items | Correct calculation |
+| GST-U22 | Bulk accept reconciliation items | Multiple item IDs | All items updated |
+| GST-U23 | Bulk defer reconciliation items | Multiple item IDs | All items deferred |
+| GST-U24 | Bulk reject reconciliation items | Multiple item IDs | All items rejected |
+| GST-U25 | GSTIN validation (15 characters) | Valid GSTIN | Validation passes |
+| GST-U26 | GSTIN validation (invalid length) | Invalid GSTIN | Validation fails |
+| GST-U27 | GST return period validation | Return ID, period | Period matches |
+| GST-U28 | Matching config CRUD | Config data | Config created/updated |
+
+### 1.21 MIS Dashboard & Reporting
+
+| ID | Test Case | Input | Expected Output |
+|----|-----------|-------|-----------------|
+| MIS-U01 | Calculate revenue for period | Year, month | Correct revenue sum from invoices |
+| MIS-U02 | Calculate expenses for period | Year, month | Correct expense sum from bills |
+| MIS-U03 | Calculate net profit | Revenue, expenses | Revenue - Expenses |
+| MIS-U04 | Calculate gross profit | Revenue, COGS | Revenue - COGS |
+| MIS-U05 | Calculate burn rate | Operating expenses | Monthly average expenses |
+| MIS-U06 | Calculate runway | Cash, burn rate | Cash / Burn Rate (months) |
+| MIS-U07 | Calculate DSO | Receivables, revenue, days | (Receivables/Revenue) * Days |
+| MIS-U08 | Calculate DPO | Payables, expenses, days | (Payables/Expenses) * Days |
+| MIS-U09 | Calculate expense breakdown | Expense data | Correct category percentages |
+| MIS-U10 | Generate MIS snapshot | Year, month | Snapshot stored correctly |
+| MIS-U11 | Upsert existing snapshot | Same year/month | Snapshot updated (not duplicated) |
+| MIS-U12 | Calculate total cash balance | Bank accounts | Sum of all account balances |
+| MIS-U13 | Get P&L trend data | Date range | Monthly snapshots returned |
+| MIS-U14 | Get aging report | None | AR/AP aging buckets |
+| MIS-U15 | Bank ledger CRUD | Account data | Account created/updated |
+| MIS-U16 | Net profit margin calculation | Net profit, revenue | Percentage calculated |
+| MIS-U17 | Receivables aging 0-30 days | Invoice dates | Correct bucket |
+| MIS-U18 | Receivables aging 31-60 days | Invoice dates | Correct bucket |
+| MIS-U19 | Receivables aging 61-90 days | Invoice dates | Correct bucket |
+| MIS-U20 | Receivables aging 90+ days | Invoice dates | Correct bucket |
+| MIS-U21 | Payables aging buckets | Bill dates | Correct aging buckets |
+
+### 1.22 Vendor Bill Bulk Upload
+
+| ID | Test Case | Input | Expected Output |
+|----|-----------|-------|-----------------|
+| VBU-U01 | Create upload batch | Batch metadata | Batch created with ID |
+| VBU-U02 | Add item to batch | File data | Item linked to batch |
+| VBU-U03 | AI extraction - vendor name | Invoice image | Vendor name extracted |
+| VBU-U04 | AI extraction - GSTIN | Invoice image | Valid GSTIN extracted |
+| VBU-U05 | AI extraction - invoice number | Invoice image | Invoice number extracted |
+| VBU-U06 | AI extraction - invoice date | Invoice image | Date extracted correctly |
+| VBU-U07 | AI extraction - line items | Invoice image | Line items with HSN/SAC |
+| VBU-U08 | AI extraction - tax breakdown | Invoice image | CGST/SGST/IGST extracted |
+| VBU-U09 | Vendor mismatch - name similarity | Extracted vs master | Similarity score (70% threshold) |
+| VBU-U10 | Vendor mismatch - GSTIN exact | Extracted vs master | Exact match required |
+| VBU-U11 | Vendor mismatch - address similarity | Extracted vs master | Similarity score (50% threshold) |
+| VBU-U12 | Ledger mapping by HSN code | HSN code | Suggested expense account |
+| VBU-U13 | Ledger mapping by description | Description keywords | Suggested expense account |
+| VBU-U14 | Update item status | Item ID, status | Status updated |
+| VBU-U15 | Batch progress tracking | Batch ID | Percentage complete |
+| VBU-U16 | Error logging for failed items | Error details | Error stored |
+| VBU-U17 | Review queue population | Processed items | Items in review queue |
+| VBU-U18 | Sync item to master data | Approved item | Bill created in AP |
+
+### 1.23 External Sync Integrations
+
+| ID | Test Case | Input | Expected Output |
+|----|-----------|-------|-----------------|
+| EXT-U01 | Create Zoho integration | Config data | Integration created |
+| EXT-U02 | Create Tally integration | Config data | Integration created |
+| EXT-U03 | Update integration config | ID, updates | Config updated |
+| EXT-U04 | Deactivate integration | Integration ID | Status set to inactive |
+| EXT-U05 | Record sync log | Sync data | Log entry created |
+| EXT-U06 | Get sync history | Integration ID | Logs returned |
+| EXT-U07 | Update last sync timestamp | Integration ID | Timestamp updated |
+| EXT-U08 | Sync error handling | Error data | Error logged, status updated |
+
 ---
 
 ## 2. Integration Test Cases
@@ -357,11 +452,75 @@
 | CMP-I02 | Deadline reminders | 1. Item due soon 2. Run scheduler | Reminder sent |
 | CMP-I03 | Escalation flow | 1. Overdue item 2. Escalation trigger | Escalation notification |
 
+### 2.14 GST Reconciliation Flow
+
+| ID | Test Case | Steps | Expected Result |
+|----|-----------|-------|-----------------|
+| GST-I01 | Upload GSTR-2B JSON | 1. Navigate to GST Recon 2. Upload JSON 3. Confirm | Invoices imported, count shown |
+| GST-I02 | Run AI matching | 1. Upload return 2. Click Run Matching 3. Review | Match results displayed |
+| GST-I03 | Review matched items | 1. Run matching 2. View matched tab | Matched pairs shown |
+| GST-I04 | Review mismatched items | 1. Run matching 2. View mismatched tab | Discrepancies highlighted |
+| GST-I05 | Accept matched item | 1. Select matched item 2. Click Accept | ITC set to claimed |
+| GST-I06 | Defer unmatched item | 1. Select unmatched item 2. Click Defer | Item deferred to next period |
+| GST-I07 | Reject item | 1. Select item 2. Click Reject 3. Add reason | Item rejected with reason |
+| GST-I08 | Bulk accept | 1. Select multiple items 2. Bulk accept | All items updated |
+| GST-I09 | Generate Table 4 | 1. Complete reconciliation 2. Generate Table 4 | ITC breakdown correct |
+| GST-I10 | Export for filing | 1. Generate Table 4 2. Export | Data exported |
+| GST-I11 | Configure matching tolerances | 1. Go to settings 2. Update tolerances | New tolerances apply |
+| GST-I12 | Multiple return periods | 1. Upload Jan 2. Upload Feb 3. Compare | Both periods tracked |
+
+### 2.15 MIS Dashboard Flow
+
+| ID | Test Case | Steps | Expected Result |
+|----|-----------|-------|-----------------|
+| MIS-I01 | Dashboard loads with data | 1. Navigate to MIS Dashboard | All metrics display |
+| MIS-I02 | P&L trend chart | 1. Go to P&L Trend tab 2. View chart | Trend line renders |
+| MIS-I03 | Generate snapshot | 1. Go to P&L Trend 2. Click Generate Snapshot | Snapshot created |
+| MIS-I04 | Cash position display | 1. Go to Cash Flow tab 2. View accounts | Bank accounts shown |
+| MIS-I05 | Add bank ledger account | 1. Go to Cash Flow 2. Add account | Account added |
+| MIS-I06 | DSO/DPO metrics | 1. Go to Aging tab 2. View metrics | DSO/DPO calculated |
+| MIS-I07 | Receivables aging breakdown | 1. Go to Aging tab 2. Expand AR | Aging buckets shown |
+| MIS-I08 | Payables aging breakdown | 1. Go to Aging tab 2. Expand AP | Aging buckets shown |
+| MIS-I09 | Expense category chart | 1. Go to Overview 2. View expenses | Pie chart renders |
+| MIS-I10 | Revenue vs expenses chart | 1. Go to Overview 2. View comparison | Bar chart renders |
+| MIS-I11 | Sync status display | 1. View Overview 2. Check sync cards | Last sync time shown |
+| MIS-I12 | Trigger manual sync | 1. Click Sync Now 2. Wait | Sync completes, time updates |
+
+### 2.16 Vendor Bill Bulk Upload Flow
+
+| ID | Test Case | Steps | Expected Result |
+|----|-----------|-------|-----------------|
+| VBU-I01 | Drag drop upload | 1. Navigate to AP 2. Drag files | Files queued for processing |
+| VBU-I02 | AI extraction | 1. Upload invoice 2. Wait for AI | Fields extracted |
+| VBU-I03 | Review extracted data | 1. Go to review queue 2. Check data | Extracted data shown |
+| VBU-I04 | Correct extraction errors | 1. Review item 2. Edit field 3. Save | Correction saved |
+| VBU-I05 | Vendor matching | 1. Upload 2. Check vendor match | Match/mismatch flagged |
+| VBU-I06 | Create new vendor | 1. Unmatched vendor 2. Create new | Vendor created, linked |
+| VBU-I07 | Ledger mapping | 1. Review item 2. Check suggestions | Expense accounts suggested |
+| VBU-I08 | Approve to master data | 1. Review complete 2. Approve | Bill created in AP |
+| VBU-I09 | Reject upload item | 1. Review 2. Reject with reason | Item rejected |
+| VBU-I10 | Batch progress tracking | 1. Upload multiple 2. View progress | Percentage shown |
+| VBU-I11 | Error handling | 1. Upload corrupt file 2. Check | Error logged, shown |
+| VBU-I12 | Excel import | 1. Download template 2. Fill 3. Upload | Bills imported |
+
+### 2.17 External Integration Flow
+
+| ID | Test Case | Steps | Expected Result |
+|----|-----------|-------|-----------------|
+| EXT-I01 | Configure Zoho integration | 1. Go to Settings 2. Add Zoho 3. Enter creds | Connection saved |
+| EXT-I02 | Test Zoho connection | 1. Configure 2. Test connection | Connection verified |
+| EXT-I03 | Configure Tally integration | 1. Go to Settings 2. Add Tally 3. Configure | Connection saved |
+| EXT-I04 | Trigger sync | 1. Go to integration 2. Click Sync | Sync runs, log created |
+| EXT-I05 | View sync logs | 1. Go to integration 2. View history | Logs displayed |
+| EXT-I06 | Handle sync error | 1. Misconfigure 2. Sync 3. View error | Error shown, logged |
+| EXT-I07 | Deactivate integration | 1. Go to integration 2. Deactivate | Integration disabled |
+| EXT-I08 | Reactivate integration | 1. Deactivated 2. Reactivate | Integration re-enabled |
+
 ---
 
 ## 3. Cross-Persona Test Cases
 
-These test cases verify interactions between different user roles.
+These test cases verify interactions between different user roles and ensure proper access control, data scoping, and workflow handoffs.
 
 ### 3.1 Approval Workflows
 
@@ -371,37 +530,97 @@ These test cases verify interactions between different user roles.
 | XP-02 | Invoice approval | sales_crm_owner, finance_approver | 1. Sales creates invoice 2. FA approves | Invoice approved |
 | XP-03 | High-value approval | finance_approver, leadership | 1. FA submits high-value 2. Leadership approves | Multi-level works |
 | XP-04 | Journal posting | finance_approver, finance_admin | 1. FA approves journal 2. Admin posts | Posted to ledger |
+| XP-05 | Bill rejection and resubmit | finance_admin, finance_approver | 1. Admin creates bill 2. Approver rejects 3. Admin edits 4. Resubmits | Rejection flow works |
+| XP-06 | Payment approval chain | finance_admin, finance_approver | 1. Admin creates payment 2. Approver approves | Payment approved |
+| XP-07 | Multi-approver scenario | finance_approver_1, finance_approver_2 | 1. Either can approve | First approver completes |
 
-### 3.2 Data Visibility
+### 3.2 Data Visibility & Scoping
 
 | ID | Test Case | Personas | Steps | Expected Result |
 |----|-----------|----------|-------|-----------------|
-| XP-05 | Project-scoped data | project_owner, finance_admin | 1. Admin creates all data 2. PO views | PO sees only their projects |
-| XP-06 | Client-scoped data | sales_crm_owner, finance_admin | 1. Admin creates all data 2. Sales views | Sales sees only their clients |
-| XP-07 | Investor pack access | investor, finance_admin | 1. Admin publishes pack 2. Investor views | Investor sees only investor pack |
-| XP-08 | Leadership reporting | leadership, finance_admin | 1. Admin generates statements 2. Leadership views | Leadership has read-only access |
+| XP-08 | Project-scoped data | project_owner, finance_admin | 1. Admin creates bills for multiple projects 2. PO views | PO sees only their project's bills |
+| XP-09 | Client-scoped data | sales_crm_owner, finance_admin | 1. Admin creates invoices for multiple customers 2. Sales views | Sales sees only their clients' invoices |
+| XP-10 | Investor pack access | investor, finance_admin | 1. Admin publishes investor pack 2. Investor views | Investor sees only published pack |
+| XP-11 | Investor cannot see drafts | investor, finance_admin | 1. Admin creates draft statement 2. Investor attempts view | Draft not visible to investor |
+| XP-12 | Leadership read-only | leadership, finance_admin | 1. Admin generates statements 2. Leadership views | Leadership sees all but cannot edit |
+| XP-13 | Employee sees only own data | employee, finance_admin | 1. Multiple employees submit expenses 2. Each views | Each sees only own expenses |
+| XP-14 | Platform admin no financial access | platform_admin, finance_admin | 1. Admin creates transactions 2. Platform admin attempts | Platform admin cannot access AP/AR |
+| XP-15 | Cross-project isolation | project_owner_1, project_owner_2 | 1. Each creates bills 2. Each views | Each sees only their own |
+| XP-16 | Cross-client isolation | sales_crm_1, sales_crm_2 | 1. Each creates invoices 2. Each views | Each sees only their clients |
 
 ### 3.3 Document Collaboration
 
 | ID | Test Case | Personas | Steps | Expected Result |
 |----|-----------|----------|-------|-----------------|
-| XP-09 | Document classification review | employee, finance_admin | 1. Employee uploads 2. AI classifies 3. Admin reviews | Review workflow works |
-| XP-10 | Document access control | finance_admin, investor | 1. Admin sets ACL 2. Investor attempts access | ACL enforced |
+| XP-17 | Document classification review | employee, finance_admin | 1. Employee uploads 2. AI classifies 3. Admin reviews | Review workflow works |
+| XP-18 | Document access control | finance_admin, investor | 1. Admin sets ACL 2. Investor attempts access | ACL enforced |
+| XP-19 | Bulk upload review | finance_admin, finance_approver | 1. Admin bulk uploads bills 2. Approver reviews | Approver sees extracted data |
 
 ### 3.4 Period Close Collaboration
 
 | ID | Test Case | Personas | Steps | Expected Result |
 |----|-----------|----------|-------|-----------------|
-| XP-11 | Close task assignment | finance_admin, finance_approver | 1. Admin assigns tasks 2. Approver completes | Tasks tracked per user |
-| XP-12 | Evidence upload | finance_approver, finance_admin | 1. Approver uploads evidence 2. Admin reviews | Evidence visible to admin |
+| XP-20 | Close task assignment | finance_admin, finance_approver | 1. Admin assigns tasks 2. Approver completes | Tasks tracked per user |
+| XP-21 | Evidence upload | finance_approver, finance_admin | 1. Approver uploads evidence 2. Admin reviews | Evidence visible to admin |
+| XP-22 | Period lock affects all | finance_admin, finance_approver, project_owner | 1. Admin locks period 2. Others attempt posting | All blocked from posting |
 
 ### 3.5 Notification Distribution
 
 | ID | Test Case | Personas | Steps | Expected Result |
 |----|-----------|----------|-------|-----------------|
-| XP-13 | Overdue invoice alerts | scheduler, finance_admin, finance_approver | 1. Invoice overdue 2. Scheduler runs | Both admins notified |
-| XP-14 | Approval reminders | scheduler, finance_approver | 1. Pending approval > 24h 2. Scheduler runs | Approver notified |
-| XP-15 | Budget variance alerts | scheduler, finance_admin, leadership | 1. Variance > 10% 2. Scheduler runs | Both roles notified |
+| XP-23 | Overdue invoice alerts | scheduler, finance_admin, finance_approver | 1. Invoice overdue 2. Scheduler runs | Both admins notified |
+| XP-24 | Approval reminders | scheduler, finance_approver | 1. Pending approval > 24h 2. Scheduler runs | Approver notified |
+| XP-25 | Budget variance alerts | scheduler, finance_admin, leadership | 1. Variance > 10% 2. Scheduler runs | Both roles notified |
+| XP-26 | GST deadline reminder | scheduler, finance_admin | 1. GST filing due 2. Scheduler runs | Admin notified |
+
+### 3.6 GST Reconciliation Cross-Persona
+
+| ID | Test Case | Personas | Steps | Expected Result |
+|----|-----------|----------|-------|-----------------|
+| XP-27 | Admin runs GST recon | finance_admin | 1. Upload GSTR-2B 2. Run matching 3. Review | Admin can perform all |
+| XP-28 | Approver cannot access GST | finance_approver | 1. Navigate to GST Recon | Access denied |
+| XP-29 | Leadership views GST status | leadership, finance_admin | 1. Admin runs recon 2. Leadership views summary | Read-only summary visible |
+| XP-30 | GST audit trail | finance_admin, platform_admin | 1. Admin performs GST actions 2. Platform admin views audit | Actions logged correctly |
+| XP-31 | Project owner no GST access | project_owner | 1. Navigate to GST Recon | Access denied |
+
+### 3.7 MIS Dashboard Cross-Persona
+
+| ID | Test Case | Personas | Steps | Expected Result |
+|----|-----------|----------|-------|-----------------|
+| XP-32 | Admin full MIS access | finance_admin | 1. View all MIS tabs 2. Generate snapshot | Full access |
+| XP-33 | Leadership MIS access | leadership | 1. View MIS Dashboard | Read-only access to all metrics |
+| XP-34 | Project owner no MIS | project_owner | 1. Navigate to MIS | Access denied or limited view |
+| XP-35 | Investor no MIS access | investor | 1. Navigate to MIS | Access denied |
+| XP-36 | Platform admin configures sync | platform_admin, finance_admin | 1. Platform admin adds Zoho 2. Finance admin views sync | Sync configured, visible |
+| XP-37 | Snapshot reflects all data | finance_admin, sales_crm, project_owner | 1. All create transactions 2. Admin generates snapshot | All data included |
+
+### 3.8 Master Data Cross-Persona
+
+| ID | Test Case | Personas | Steps | Expected Result |
+|----|-----------|----------|-------|-----------------|
+| XP-38 | Admin creates vendor, PO uses | finance_admin, project_owner | 1. Admin creates vendor 2. PO creates bill for vendor | Vendor available to PO |
+| XP-39 | Admin creates customer, Sales uses | finance_admin, sales_crm | 1. Admin creates customer 2. Sales creates invoice | Customer available to Sales |
+| XP-40 | COA changes affect all | finance_admin, finance_approver | 1. Admin adds account 2. Approver uses in approval | New account visible |
+| XP-41 | Vendor deactivation | finance_admin, project_owner | 1. Admin deactivates vendor 2. PO tries to use | Vendor not available |
+
+### 3.9 User Lifecycle Cross-Persona
+
+| ID | Test Case | Personas | Steps | Expected Result |
+|----|-----------|----------|-------|-----------------|
+| XP-42 | Platform admin creates user | platform_admin | 1. Create new finance_approver user | User can login |
+| XP-43 | Platform admin changes role | platform_admin, user | 1. Change user from employee to project_owner 2. User logs in | New permissions apply |
+| XP-44 | Platform admin deactivates user | platform_admin, user | 1. Deactivate user 2. User tries login | Login denied |
+| XP-45 | Audit shows user actions | platform_admin, finance_admin | 1. Finance admin performs actions 2. Platform admin views audit | Actions attributed to user |
+
+### 3.10 End-to-End Cross-Persona Workflows
+
+| ID | Test Case | Personas | Steps | Expected Result |
+|----|-----------|----------|-------|-----------------|
+| XP-46 | Complete P2P cycle | project_owner, finance_approver, finance_admin | 1. PO creates bill 2. FA approves 3. Admin pays | Full cycle complete |
+| XP-47 | Complete O2C cycle | sales_crm, finance_approver, finance_admin | 1. Sales creates invoice 2. FA approves 3. Admin receives payment | Full cycle complete |
+| XP-48 | Month-end close | finance_admin, finance_approver, leadership | 1. Admin runs recon 2. FA approves journals 3. Admin closes period 4. Leadership reviews | Full close complete |
+| XP-49 | GST filing cycle | finance_admin, platform_admin | 1. Admin uploads GSTR 2. Runs recon 3. Generates Table 4 4. Platform admin exports audit | Filing cycle complete |
+| XP-50 | Onboarding new employee | platform_admin, employee, finance_admin | 1. Admin creates user 2. Employee submits expense 3. Finance admin processes | New user workflow |
 
 ---
 
@@ -593,11 +812,26 @@ These test cases verify interactions between different user roles.
 
 | Category | Count |
 |----------|-------|
-| Unit Test Cases | 150+ |
-| Integration Test Cases | 60+ |
-| Cross-Persona Test Cases | 15 |
+| Unit Test Cases | 220+ |
+| Integration Test Cases | 100+ |
+| Cross-Persona Test Cases | 50 |
 | Persona-Wise Test Cases | 85+ |
 | Security Test Cases | 12 |
 | Performance Test Cases | 8 |
 | UI/UX Test Cases | 10 |
-| **Total** | **340+** |
+| **Total** | **485+** |
+
+### New Test Categories Added
+
+| Module | Unit Tests | Integration Tests | Cross-Persona |
+|--------|------------|-------------------|---------------|
+| GST Reconciliation | 28 | 12 | 5 |
+| MIS Dashboard | 21 | 12 | 6 |
+| Vendor Bill Upload | 18 | 12 | 1 |
+| External Integrations | 8 | 8 | 2 |
+
+---
+
+*Document Version: 2.0*
+*Last Updated: January 2026*
+*FinanceAI - AI Chat-First Accounting Operations Platform*

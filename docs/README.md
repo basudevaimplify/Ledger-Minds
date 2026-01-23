@@ -8,6 +8,7 @@ Welcome to the FinanceAI documentation. This folder contains comprehensive guide
 
 ### Feature Documentation
 - [Features by Persona](./features-by-persona.md) - Complete feature list organized by user role
+- [Test Cases](./test-cases.md) - Comprehensive unit, integration, and cross-persona test cases
 
 ### User Guides by Role
 
