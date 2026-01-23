@@ -41,20 +41,33 @@ export function setupSession(app: Express) {
   );
 }
 
-// Get role name from role ID
+// Cache for role name lookups to avoid repeated DB queries
+const roleNameCache = new Map<number, RoleName | null>();
+
+// Get role name from role ID by looking up the database
 async function getRoleName(roleId: number | null): Promise<RoleName | null> {
   if (!roleId) return null;
-  const roleNames: RoleName[] = [
-    "finance_admin",
-    "finance_approver", 
-    "project_owner",
-    "sales_crm_owner",
-    "leadership",
-    "investor",
-    "platform_admin",
-    "employee",
-  ];
-  return roleNames[roleId - 1] || null;
+  
+  // Check cache first
+  if (roleNameCache.has(roleId)) {
+    return roleNameCache.get(roleId) ?? null;
+  }
+  
+  // Lookup in database
+  try {
+    const [role] = await db.select({ name: roles.name }).from(roles).where(eq(roles.id, roleId));
+    const roleName = (role?.name as RoleName) || null;
+    roleNameCache.set(roleId, roleName);
+    return roleName;
+  } catch (error) {
+    console.error("Error looking up role name:", error);
+    return null;
+  }
+}
+
+// Clear role cache (call when roles are updated)
+export function clearRoleCache(): void {
+  roleNameCache.clear();
 }
 
 // Check if user has specific permission
@@ -216,6 +229,23 @@ export function registerAuthRoutes(app: Express) {
       return res.status(400).json({ message: "Username and password required" });
     }
 
+    // Validate roleId if provided
+    let validatedRoleId = 8; // Default to Employee role
+    if (roleId) {
+      const parsedRoleId = typeof roleId === 'string' ? parseInt(roleId, 10) : roleId;
+      if (!isNaN(parsedRoleId) && parsedRoleId >= 1 && parsedRoleId <= 8) {
+        // Verify role exists in database
+        const [role] = await db.select({ id: roles.id }).from(roles).where(eq(roles.id, parsedRoleId));
+        if (role) {
+          validatedRoleId = parsedRoleId;
+        } else {
+          console.warn(`Invalid roleId ${parsedRoleId} provided, defaulting to Employee`);
+        }
+      } else {
+        console.warn(`Invalid roleId format: ${roleId}, defaulting to Employee`);
+      }
+    }
+
     // Check if username exists
     const [existing] = await db
       .select()
@@ -236,7 +266,7 @@ export function registerAuthRoutes(app: Express) {
         password: hashedPassword,
         firstName: firstName || null,
         lastName: lastName || null,
-        roleId: roleId || 8, // Default to Employee role
+        roleId: validatedRoleId,
       })
       .returning();
 
