@@ -2911,18 +2911,70 @@ Keep it brief, professional, and courteous.`;
   });
 
   app.post("/api/approvals/:id/approve", isAuthenticated, requireAnyPermission("approvals", "approve_bills", "approve_invoices", "approve_journals"), async (req: Request, res: Response) => {
-    const approval = await storage.updateApprovalRequest(parseInt(req.params.id), {
-      status: "approved",
-      approverId: req.session.userId,
-      approvedAt: new Date(),
-    });
-    await storage.createAuditLog({
-      userId: req.session.userId,
-      action: "approve_request",
-      entityType: "approval_request",
-      entityId: parseInt(req.params.id),
-    });
-    res.json(approval);
+    try {
+      // Get the approval request first to find the entity
+      const approvals = await storage.getApprovalRequests();
+      const existingApproval = approvals.find(a => a.id === parseInt(req.params.id));
+      if (!existingApproval) {
+        return res.status(404).json({ message: "Approval request not found" });
+      }
+      
+      const approval = await storage.updateApprovalRequest(parseInt(req.params.id), {
+        status: "approved",
+        approverId: req.session.userId,
+        approvedAt: new Date(),
+      });
+      
+      // Update the underlying entity based on entity type
+      if (existingApproval.entityType === "invoice" && existingApproval.entityId) {
+        await storage.updateInvoice(existingApproval.entityId, {
+          status: "approved",
+          approvedBy: req.session.userId,
+          approvedAt: new Date(),
+        });
+        await storage.createAuditLog({
+          userId: req.session.userId,
+          action: "approve_invoice",
+          entityType: "invoice",
+          entityId: existingApproval.entityId,
+        });
+      } else if (existingApproval.entityType === "vendor_bill" && existingApproval.entityId) {
+        await storage.updateVendorBill(existingApproval.entityId, {
+          status: "approved",
+          approvedBy: req.session.userId,
+          approvedAt: new Date(),
+        });
+        await storage.createAuditLog({
+          userId: req.session.userId,
+          action: "approve_bill",
+          entityType: "vendor_bill",
+          entityId: existingApproval.entityId,
+        });
+      } else if (existingApproval.entityType === "journal" && existingApproval.entityId) {
+        await storage.updateJournal(existingApproval.entityId, {
+          status: "approved",
+          reviewedBy: req.session.userId,
+          reviewedAt: new Date(),
+        });
+        await storage.createAuditLog({
+          userId: req.session.userId,
+          action: "approve_journal",
+          entityType: "journal",
+          entityId: existingApproval.entityId,
+        });
+      }
+      
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "approve_request",
+        entityType: "approval_request",
+        entityId: parseInt(req.params.id),
+      });
+      res.json(approval);
+    } catch (error: any) {
+      console.error("Error approving request:", error);
+      res.status(500).json({ message: error.message || "Failed to approve request" });
+    }
   });
 
   app.post("/api/approvals/:id/reject", isAuthenticated, requireAnyPermission("approvals", "approve_bills", "approve_invoices", "approve_journals"), async (req: Request, res: Response) => {
@@ -3819,15 +3871,26 @@ Keep it brief, professional, and courteous.`;
   });
 
   app.post("/api/fiscal-periods", isAuthenticated, async (req: Request, res: Response) => {
-    const period = await storage.createFiscalPeriod(req.body);
-    await storage.createAuditLog({
-      userId: req.session.userId,
-      action: "create_fiscal_period",
-      entityType: "fiscal_period",
-      entityId: period.id,
-      newValues: req.body,
-    });
-    res.json(period);
+    try {
+      const { startDate, endDate, ...rest } = req.body;
+      const periodData = {
+        ...rest,
+        startDate: startDate ? new Date(startDate) : undefined,
+        endDate: endDate ? new Date(endDate) : undefined,
+      };
+      const period = await storage.createFiscalPeriod(periodData);
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "create_fiscal_period",
+        entityType: "fiscal_period",
+        entityId: period.id,
+        newValues: req.body,
+      });
+      res.json(period);
+    } catch (error: any) {
+      console.error("Error creating fiscal period:", error);
+      res.status(400).json({ message: error.message || "Failed to create fiscal period" });
+    }
   });
 
   app.patch("/api/fiscal-periods/:id", isAuthenticated, async (req: Request, res: Response) => {
