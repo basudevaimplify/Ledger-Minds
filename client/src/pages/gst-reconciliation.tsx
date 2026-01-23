@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -55,6 +56,8 @@ function formatPeriod(period: string): string {
 
 export default function GstReconciliation() {
   const { toast } = useToast();
+  const { hasPermission } = useAuth();
+  const canManageReconciliation = hasPermission("manage_reconciliation");
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [selectedReconciliation, setSelectedReconciliation] = useState<GstReconciliation | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -180,10 +183,12 @@ export default function GstReconciliation() {
           <p className="text-muted-foreground">Match purchase register with GSTR-2B/2A returns</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setUploadDialogOpen(true)} data-testid="button-upload-gstr">
-            <Upload className="h-4 w-4 mr-2" />
-            Upload GSTR-2B
-          </Button>
+          {canManageReconciliation && (
+            <Button variant="outline" onClick={() => setUploadDialogOpen(true)} data-testid="button-upload-gstr">
+              <Upload className="h-4 w-4 mr-2" />
+              Upload GSTR-2B
+            </Button>
+          )}
         </div>
       </div>
 
