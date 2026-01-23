@@ -91,8 +91,17 @@ app.use((req, res, next) => {
       host: "0.0.0.0",
       reusePort: true,
     },
-    () => {
+    async () => {
       log(`serving on port ${port}`);
+      
+      // Initialize background job scheduler
+      try {
+        const { initScheduler } = await import("./scheduler");
+        await initScheduler();
+        log("Background scheduler initialized", "scheduler");
+      } catch (error) {
+        log(`Failed to initialize scheduler: ${error}`, "scheduler");
+      }
     },
   );
 })();

@@ -113,6 +113,37 @@ The central hub for natural-language finance operations with guided conversation
 - 70+ createAuditLog calls covering: postings, approvals, reversals, exports, document access, reconciliation, close actions
 - Supports filtering by date, action, entity type; CSV export; old/new value comparison
 
+## Background Scheduling & Notifications
+
+**Scheduled Jobs (node-cron based):**
+- `check_overdue_invoices`: Daily at 8 AM - Marks overdue invoices and notifies finance admins
+- `check_pending_approvals`: Daily at 9 AM - Reminds approvers of pending requests older than 24h
+- `check_compliance_deadlines`: Daily at 7 AM - Alerts on upcoming/overdue compliance deadlines
+- `check_close_task_deadlines`: Daily at 10 AM - Notifies assignees of overdue close tasks
+- `auto_match_reconciliation`: Daily at 2 AM - Automatically matches bank transactions to payments
+- `check_budget_variances`: Weekly on Monday at 6 AM - Alerts on budgets exceeding 10% variance
+
+**Notification System:**
+- **In-app notifications**: Bell icon in header with unread count badge
+- **Notification types**: approval_pending, overdue_invoice, reconciliation_pending, compliance_due, close_task_due, variance_alert
+- **Priority levels**: urgent, high, normal, low (affects visual styling)
+- **Actions**: Mark read, mark all read, dismiss, navigate to related entity
+
+**API Endpoints:**
+- GET /api/notifications - Get all notifications for current user
+- GET /api/notifications/unread - Get unread notifications only
+- GET /api/notifications/count - Get unread count
+- PATCH /api/notifications/:id/read - Mark notification as read
+- POST /api/notifications/mark-all-read - Mark all notifications as read
+- PATCH /api/notifications/:id/dismiss - Dismiss notification
+- GET /api/scheduled-jobs - Get all scheduled jobs (admin only)
+- POST /api/scheduled-jobs/:name/run - Manually trigger a job (admin only)
+- PATCH /api/scheduled-jobs/:name - Enable/disable a job (admin only)
+
+**Database Tables:**
+- `notifications`: Stores in-app notifications with user, type, priority, entity references, read/dismiss status
+- `scheduled_jobs`: Tracks job metadata, last run time, run count, success/failure status
+
 ## Running the Project
 - The app runs on port 5000 via `npm run dev`
 - Database schema pushed via `npm run db:push`

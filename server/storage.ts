@@ -36,6 +36,8 @@ import {
   statementVersions,
   statementLines,
   statementPacks,
+  notifications,
+  scheduledJobs,
   type User,
   type UpsertUser,
   type ChartOfAccount,
@@ -109,6 +111,10 @@ import {
   type StatementPack,
   type InsertStatementPack,
   type StatementData,
+  type Notification,
+  type InsertNotification,
+  type ScheduledJob,
+  type InsertScheduledJob,
   approvalRules,
   fiscalPeriods,
   invoiceTemplates,
@@ -117,6 +123,7 @@ import {
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
+  getUsers(): Promise<User[]>;
   upsertUser(user: UpsertUser): Promise<User>;
   
   // Chart of Accounts
@@ -344,6 +351,23 @@ export interface IStorage {
   generateProfitLossData(periodId?: number): Promise<StatementData>;
   generateBalanceSheetData(periodId?: number): Promise<StatementData>;
   generateCashFlowData(periodId?: number): Promise<StatementData>;
+  
+  // Notifications
+  getNotifications(userId: string): Promise<Notification[]>;
+  getUnreadNotifications(userId: string): Promise<Notification[]>;
+  getNotificationById(id: number): Promise<Notification | undefined>;
+  createNotification(notification: InsertNotification): Promise<Notification>;
+  markNotificationRead(id: number): Promise<Notification>;
+  markAllNotificationsRead(userId: string): Promise<void>;
+  dismissNotification(id: number): Promise<Notification>;
+  getUnreadCount(userId: string): Promise<number>;
+  
+  // Scheduled Jobs
+  getScheduledJobs(): Promise<ScheduledJob[]>;
+  getScheduledJobByName(jobName: string): Promise<ScheduledJob | undefined>;
+  createScheduledJob(job: InsertScheduledJob): Promise<ScheduledJob>;
+  updateScheduledJob(jobName: string, job: Partial<InsertScheduledJob>): Promise<ScheduledJob>;
+  recordJobRun(jobName: string, result: 'success' | 'failed', error?: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -351,6 +375,10 @@ export class DatabaseStorage implements IStorage {
   async getUser(id: string): Promise<User | undefined> {
     const [user] = await db.select().from(users).where(eq(users.id, id));
     return user;
+  }
+
+  async getUsers(): Promise<User[]> {
+    return db.select().from(users);
   }
 
   async upsertUser(userData: UpsertUser): Promise<User> {
@@ -1592,6 +1620,102 @@ export class DatabaseStorage implements IStorage {
       lines,
       totals: {},
     };
+  }
+
+  // Notifications
+  async getNotifications(userId: string): Promise<Notification[]> {
+    return db.select().from(notifications)
+      .where(and(eq(notifications.userId, userId), eq(notifications.isDismissed, false)))
+      .orderBy(desc(notifications.createdAt));
+  }
+
+  async getUnreadNotifications(userId: string): Promise<Notification[]> {
+    return db.select().from(notifications)
+      .where(and(
+        eq(notifications.userId, userId),
+        eq(notifications.isRead, false),
+        eq(notifications.isDismissed, false)
+      ))
+      .orderBy(desc(notifications.createdAt));
+  }
+
+  async getNotificationById(id: number): Promise<Notification | undefined> {
+    const [notification] = await db.select().from(notifications).where(eq(notifications.id, id));
+    return notification;
+  }
+
+  async createNotification(notification: InsertNotification): Promise<Notification> {
+    const [created] = await db.insert(notifications).values(notification).returning();
+    return created;
+  }
+
+  async markNotificationRead(id: number): Promise<Notification> {
+    const [updated] = await db.update(notifications)
+      .set({ isRead: true, readAt: new Date() })
+      .where(eq(notifications.id, id))
+      .returning();
+    return updated;
+  }
+
+  async markAllNotificationsRead(userId: string): Promise<void> {
+    await db.update(notifications)
+      .set({ isRead: true, readAt: new Date() })
+      .where(and(eq(notifications.userId, userId), eq(notifications.isRead, false)));
+  }
+
+  async dismissNotification(id: number): Promise<Notification> {
+    const [updated] = await db.update(notifications)
+      .set({ isDismissed: true })
+      .where(eq(notifications.id, id))
+      .returning();
+    return updated;
+  }
+
+  async getUnreadCount(userId: string): Promise<number> {
+    const result = await db.select({ count: sql<number>`count(*)::int` })
+      .from(notifications)
+      .where(and(
+        eq(notifications.userId, userId),
+        eq(notifications.isRead, false),
+        eq(notifications.isDismissed, false)
+      ));
+    return result[0]?.count ?? 0;
+  }
+
+  // Scheduled Jobs
+  async getScheduledJobs(): Promise<ScheduledJob[]> {
+    return db.select().from(scheduledJobs).orderBy(scheduledJobs.jobName);
+  }
+
+  async getScheduledJobByName(jobName: string): Promise<ScheduledJob | undefined> {
+    const [job] = await db.select().from(scheduledJobs).where(eq(scheduledJobs.jobName, jobName));
+    return job;
+  }
+
+  async createScheduledJob(job: InsertScheduledJob): Promise<ScheduledJob> {
+    const [created] = await db.insert(scheduledJobs).values(job).returning();
+    return created;
+  }
+
+  async updateScheduledJob(jobName: string, job: Partial<InsertScheduledJob>): Promise<ScheduledJob> {
+    const [updated] = await db.update(scheduledJobs)
+      .set({ ...job, updatedAt: new Date() })
+      .where(eq(scheduledJobs.jobName, jobName))
+      .returning();
+    return updated;
+  }
+
+  async recordJobRun(jobName: string, result: 'success' | 'failed', error?: string): Promise<void> {
+    await db.update(scheduledJobs)
+      .set({
+        lastRunAt: new Date(),
+        lastResult: result,
+        lastError: result === 'failed' ? error : null,
+        runCount: sql`run_count + 1`,
+        status: 'active',
+        updatedAt: new Date(),
+      })
+      .where(eq(scheduledJobs.jobName, jobName));
   }
 }
 

@@ -3918,5 +3918,106 @@ Keep it brief, professional, and courteous.`;
     res.json(template);
   });
 
+  // ============================================
+  // Notifications
+  // ============================================
+  app.get("/api/notifications", isAuthenticated, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    const notifications = await storage.getNotifications(userId);
+    res.json(notifications);
+  });
+
+  app.get("/api/notifications/unread", isAuthenticated, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    const notifications = await storage.getUnreadNotifications(userId);
+    res.json(notifications);
+  });
+
+  app.get("/api/notifications/count", isAuthenticated, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    const count = await storage.getUnreadCount(userId);
+    res.json({ count });
+  });
+
+  app.patch("/api/notifications/:id/read", isAuthenticated, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    const notificationId = parseInt(req.params.id);
+    
+    const notification = await storage.getNotificationById(notificationId);
+    if (!notification) {
+      return res.status(404).json({ message: "Notification not found" });
+    }
+    if (notification.userId !== userId) {
+      return res.status(403).json({ message: "Access denied" });
+    }
+    
+    const updated = await storage.markNotificationRead(notificationId);
+    res.json(updated);
+  });
+
+  app.post("/api/notifications/mark-all-read", isAuthenticated, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    await storage.markAllNotificationsRead(userId);
+    res.json({ success: true });
+  });
+
+  app.patch("/api/notifications/:id/dismiss", isAuthenticated, async (req: Request, res: Response) => {
+    const userId = req.session.userId!;
+    const notificationId = parseInt(req.params.id);
+    
+    const notification = await storage.getNotificationById(notificationId);
+    if (!notification) {
+      return res.status(404).json({ message: "Notification not found" });
+    }
+    if (notification.userId !== userId) {
+      return res.status(403).json({ message: "Access denied" });
+    }
+    
+    const updated = await storage.dismissNotification(notificationId);
+    res.json(updated);
+  });
+
+  // ============================================
+  // Scheduled Jobs (admin only)
+  // ============================================
+  app.get("/api/scheduled-jobs", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    const jobs = await storage.getScheduledJobs();
+    res.json(jobs);
+  });
+
+  app.post("/api/scheduled-jobs/:name/run", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    const { runJobManually } = await import("./scheduler");
+    const result = await runJobManually(req.params.name);
+    if (result.success) {
+      await storage.createAuditLog({
+        userId: req.session.userId,
+        action: "run_scheduled_job",
+        entityType: "scheduled_job",
+        entityId: null,
+        newValues: { jobName: req.params.name },
+      });
+    }
+    res.json(result);
+  });
+
+  app.patch("/api/scheduled-jobs/:name", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    const { isEnabled } = req.body;
+    const job = await storage.updateScheduledJob(req.params.name, { isEnabled });
+    await storage.createAuditLog({
+      userId: req.session.userId,
+      action: isEnabled ? "enable_scheduled_job" : "disable_scheduled_job",
+      entityType: "scheduled_job",
+      entityId: null,
+      newValues: { jobName: req.params.name, isEnabled },
+    });
+    res.json(job);
+  });
+
+  app.get("/api/scheduled-jobs/definitions", isAuthenticated, requirePermission("config"), async (req: Request, res: Response) => {
+    const { getJobDefinitions } = await import("./scheduler");
+    const definitions = getJobDefinitions();
+    res.json(definitions);
+  });
+
   return httpServer;
 }

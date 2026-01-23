@@ -568,6 +568,47 @@ export const auditLogs = pgTable("audit_logs", {
 ]);
 
 // ============================================
+// Notifications (in-app notification system)
+// ============================================
+export const notifications = pgTable("notifications", {
+  id: serial("id").primaryKey(),
+  userId: varchar("user_id").notNull(),
+  type: text("type").notNull(), // approval_pending, overdue_invoice, reconciliation_pending, compliance_due, close_task_due, variance_alert
+  title: text("title").notNull(),
+  message: text("message").notNull(),
+  priority: text("priority").default("normal").notNull(), // low, normal, high, urgent
+  entityType: text("entity_type"), // invoice, vendor_bill, approval, compliance, close_task, budget
+  entityId: integer("entity_id"),
+  actionUrl: text("action_url"), // URL to navigate to
+  isRead: boolean("is_read").default(false).notNull(),
+  readAt: timestamp("read_at"),
+  isDismissed: boolean("is_dismissed").default(false).notNull(),
+  expiresAt: timestamp("expires_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_notifications_user").on(table.userId),
+  index("idx_notifications_unread").on(table.userId, table.isRead),
+]);
+
+// ============================================
+// Scheduled Jobs (background job tracking)
+// ============================================
+export const scheduledJobs = pgTable("scheduled_jobs", {
+  id: serial("id").primaryKey(),
+  jobName: text("job_name").notNull().unique(),
+  schedule: text("schedule").notNull(), // cron expression
+  lastRunAt: timestamp("last_run_at"),
+  nextRunAt: timestamp("next_run_at"),
+  status: text("status").default("active").notNull(), // active, paused, running
+  lastResult: text("last_result"), // success, failed
+  lastError: text("last_error"),
+  runCount: integer("run_count").default(0).notNull(),
+  isEnabled: boolean("is_enabled").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// ============================================
 // Finance Chat Messages (for AI agent)
 // ============================================
 export const financeChatMessages = pgTable("finance_chat_messages", {
@@ -730,6 +771,8 @@ export const insertApprovalRuleSchema = createInsertSchema(approvalRules).omit({
 export const insertFiscalPeriodSchema = createInsertSchema(fiscalPeriods).omit({ id: true, createdAt: true });
 export const insertInvoiceTemplateSchema = createInsertSchema(invoiceTemplates).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertAuditLogSchema = createInsertSchema(auditLogs).omit({ id: true, createdAt: true });
+export const insertNotificationSchema = createInsertSchema(notifications).omit({ id: true, createdAt: true });
+export const insertScheduledJobSchema = createInsertSchema(scheduledJobs).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertFinanceChatMessageSchema = createInsertSchema(financeChatMessages).omit({ id: true, createdAt: true });
 export const insertInvoiceFollowUpSchema = createInsertSchema(invoiceFollowUps).omit({ id: true, createdAt: true });
 export const insertFinancialStatementSchema = createInsertSchema(financialStatements).omit({ id: true, createdAt: true, updatedAt: true });
@@ -800,6 +843,10 @@ export type InvoiceTemplate = typeof invoiceTemplates.$inferSelect;
 export type InsertInvoiceTemplate = z.infer<typeof insertInvoiceTemplateSchema>;
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
+export type Notification = typeof notifications.$inferSelect;
+export type InsertNotification = z.infer<typeof insertNotificationSchema>;
+export type ScheduledJob = typeof scheduledJobs.$inferSelect;
+export type InsertScheduledJob = z.infer<typeof insertScheduledJobSchema>;
 export type FinanceChatMessage = typeof financeChatMessages.$inferSelect;
 export type InsertFinanceChatMessage = z.infer<typeof insertFinanceChatMessageSchema>;
 export type InvoiceFollowUp = typeof invoiceFollowUps.$inferSelect;
