@@ -621,7 +621,7 @@ export class DatabaseStorage implements IStorage {
     if (accountLines.length === 0) return [];
     
     // Get unique journal IDs
-    const journalIds = [...new Set(accountLines.map(l => l.journalId))];
+    const journalIds = Array.from(new Set(accountLines.map(l => l.journalId)));
     
     // Get all relevant journals in one query
     const journals = await db.select()
