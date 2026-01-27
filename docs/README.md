@@ -9,6 +9,7 @@ Welcome to the FinanceAI documentation. This folder contains comprehensive guide
 ### Technical Documentation
 - [Architecture](./architecture.md) - System architecture, technology stack, database schema, API design
 - [Features](./features.md) - Comprehensive feature documentation with workflows and business rules
+- [Local Deployment Guide](./local-deployment-guide.md) - Setup instructions for local development and production deployment
 
 ### Feature Documentation
 - [Features by Persona](./features-by-persona.md) - Complete feature list organized by user role
