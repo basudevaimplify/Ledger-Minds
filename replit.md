@@ -71,6 +71,7 @@ The platform offers a comprehensive suite of accounting features accessible prim
 - **Documentation Index**: See `docs/README.md` for all available documentation
 - **Features by Persona**: See `docs/features-by-persona.md` for a comprehensive list of all platform features organized by user role/persona
 - **Test Cases**: See `docs/test-cases.md` for comprehensive unit, integration, and cross-persona test cases (485+ tests)
+- **UAT Test Script**: See `docs/uat-test-script.md` for step-by-step User Acceptance Testing guide with demo credentials and sign-off template
 - **User Guides**: Role-specific user guides available in `docs/`:
   - `user-guide-finance-admin.md` - Finance Admin/Controller
   - `user-guide-finance-approver.md` - Finance Approver
