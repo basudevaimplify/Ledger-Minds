@@ -6,6 +6,10 @@ Welcome to the FinanceAI documentation. This folder contains comprehensive guide
 
 ## Quick Links
 
+### Technical Documentation
+- [Architecture](./architecture.md) - System architecture, technology stack, database schema, API design
+- [Features](./features.md) - Comprehensive feature documentation with workflows and business rules
+
 ### Feature Documentation
 - [Features by Persona](./features-by-persona.md) - Complete feature list organized by user role
 - [Test Cases](./test-cases.md) - Comprehensive unit, integration, and cross-persona test cases

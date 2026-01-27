@@ -69,6 +69,8 @@ The platform offers a comprehensive suite of accounting features accessible prim
 
 ## Documentation
 - **Documentation Index**: See `docs/README.md` for all available documentation
+- **Architecture**: See `docs/architecture.md` for system architecture, technology stack, database schema, API design
+- **Features**: See `docs/features.md` for comprehensive feature documentation with workflows and business rules
 - **Features by Persona**: See `docs/features-by-persona.md` for a comprehensive list of all platform features organized by user role/persona
 - **Test Cases**: See `docs/test-cases.md` for comprehensive unit, integration, and cross-persona test cases (485+ tests)
 - **UAT Test Script**: See `docs/uat-test-script.md` for step-by-step User Acceptance Testing guide with demo credentials and sign-off template
