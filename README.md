@@ -85,6 +85,25 @@ npm run dev
 ```
 The application will be available at `http://localhost:5000`.
 
+### Testing
+To run the automated test suite (powered by Vitest):
+```bash
+npm run test
+```
+
+### Building for Production
+To build the application (frontend + backend):
+```bash
+npm run build
+```
+This will generate the production assets in the `dist` folder.
+
+### Database Management
+To push schema changes to the database using Drizzle Kit:
+```bash
+npm run db:push
+```
+
 ### Default Credentials (Local Development)
 The initial database seed provides the following default admin account:
 - **Username**: `admin`
