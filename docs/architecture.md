@@ -123,18 +123,26 @@ FinanceAI is a full-stack accounting operations platform built with a modern Jav
 │   │   ├── hooks/            # Custom React hooks
 │   │   ├── lib/              # Utility functions
 │   │   ├── pages/            # Route components
-│   │   └── App.tsx           # Root component with routing
+│   │   ├── App.tsx           # Root component with routing
+│   │   ├── main.tsx          # Client entry point
+│   │   └── index.css         # Global styles
 │   └── index.html
 ├── server/                    # Backend Express application
-│   ├── auth.ts               # Authentication & authorization
-│   ├── routes.ts             # API route definitions
-│   ├── storage.ts            # Database operations interface
-│   ├── scheduler.ts          # Background job scheduler
-│   ├── document-processor.ts # OCR & document extraction
-│   ├── journal-service.ts    # Journal entry business logic
-│   └── index.ts              # Server entry point
-├── shared/                    # Shared types between client/server
-│   └── schema.ts             # Drizzle schema & TypeScript types
+│   ├── src/
+│   │   ├── handlers/          # API route handlers
+│   │   │   ├── auth.ts        # Authentication logic
+│   │   │   └── routes.ts      # API route definitions
+│   │   ├── llm/               # AI/LLM integration services
+│   │   ├── prompt_engineering/# LLM prompt templates
+│   │   ├── utils/             # Core business logic and utilities
+│   │   │   ├── storage.ts     # Database operations
+│   │   │   ├── scheduler.ts   # Background job scheduler
+│   │   │   ├── journal-service.ts # Journal entry logic
+│   │   │   └── gst-reconciliation.ts # GST matching logic
+│   │   └── index.ts           # Server entry point
+├── shared/                    # Shared code between client/server
+│   ├── models/                # Shared data models
+│   └── schema.ts              # Drizzle schema & TypeScript types
 ├── docs/                      # Documentation
 └── uploads/                   # Uploaded files storage
 ```
@@ -716,15 +724,18 @@ const openai = new OpenAI({
 Natural language interface for accounting operations:
 
 ```typescript
-// Chat completion with function calling
-const response = await openai.chat.completions.create({
-  model: 'gpt-4o',
+// Chat completion with streaming response (Action Block Protocol)
+import { FINANCE_SYSTEM_PROMPT } from "../prompt_engineering/finance-prompts";
+
+const stream = await openai.chat.completions.create({
+  model: "gpt-4o",
   messages: [
-    { role: 'system', content: systemPrompt },
-    { role: 'user', content: userMessage }
+    { role: "system", content: FINANCE_SYSTEM_PROMPT },
+    ...history,
+    { role: "user", content: message }
   ],
-  tools: availableFunctions,
-  tool_choice: 'auto'
+  stream: true,
+  max_completion_tokens: 2000,
 });
 ```
 
@@ -885,6 +896,12 @@ const jobs = [
    - Permission checks on every protected route
    - Scope-based data filtering
    - Document-level access control
+
+6. **Rate Limiting**
+   - Global API limit (DoS protection)
+   - Strict login limits (Brute-force protection)
+   - Resource-specific limits (AI, Uploads)
+   - Trust Proxy configuration for load balancers
 
 ---
 

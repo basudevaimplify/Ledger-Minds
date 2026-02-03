@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Send, Bot, User, Loader2, CheckCircle, AlertCircle, FileText, DollarSign } from "lucide-react";
+import { Send, Bot, User, Loader2, CheckCircle, AlertCircle, FileText, DollarSign, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,39 +25,82 @@ interface ParsedResponse {
   provenance?: string[];
 }
 
+
+function extractBlock(content: string, prefix: string) {
+  const startIndex = content.indexOf(prefix);
+  if (startIndex === -1) return null;
+
+  const contentStart = startIndex + prefix.length;
+
+  // Strategy: Find all closing brackets ']' after the start
+  // and try to parse the content as JSON. We iterate from the end 
+  // to find the largest matching block first (greedy).
+  const closingIndices: number[] = [];
+  for (let i = content.length - 1; i >= contentStart; i--) {
+    if (content[i] === ']') {
+      closingIndices.push(i);
+    }
+  }
+
+  for (const endIndex of closingIndices) {
+    const candidate = content.substring(contentStart, endIndex);
+    try {
+      // Attempt to parse. If successful, we found our block.
+      const json = JSON.parse(candidate);
+      return {
+        jsonStr: candidate,
+        json, // Return the parsed object to avoid double parsing
+        fullMatch: content.substring(startIndex, endIndex + 1)
+      };
+    } catch (e) {
+      // Automatic Repair Attempt: Append '}'
+      // This handles cases where the LLM forgets the closing brace of the JSON object 
+      // but includes the closing bracket ']' of the ACTION block.
+      try {
+        const repaired = candidate + "}";
+        const json = JSON.parse(repaired);
+        console.warn("Repaired malformed JSON block by appending '}'");
+        return {
+          jsonStr: repaired,
+          json,
+          fullMatch: content.substring(startIndex, endIndex + 1)
+        };
+      } catch (e2) {
+        // Ignore repair failure and continue searching
+      }
+    }
+  }
+
+  return null;
+}
+
 function parseAIResponse(content: string): ParsedResponse {
   let message = content;
   let action: ParsedAction | undefined;
   let quickReplies: string[] | undefined;
   let provenance: string[] | undefined;
-  
-  // Parse ACTION block (use [\s\S] instead of 's' flag for compatibility)
-  const actionMatch = content.match(/\[ACTION:([\s\S]*?)\]/);
-  if (actionMatch) {
-    try {
-      action = JSON.parse(actionMatch[1]);
-      message = message.replace(/\[ACTION:[\s\S]*?\]/, "").trim();
-    } catch {}
+
+  // Parse ACTION block
+  const actionBlock = extractBlock(content, "[ACTION:");
+  if (actionBlock) {
+    action = actionBlock.json as ParsedAction;
+    message = message.replace(actionBlock.fullMatch, "").trim();
   }
-  
+
   // Parse QUICK_REPLIES block
-  const quickMatch = content.match(/\[QUICK_REPLIES:([\s\S]*?)\]/);
-  if (quickMatch) {
-    try {
-      quickReplies = JSON.parse(quickMatch[1]);
-      message = message.replace(/\[QUICK_REPLIES:[\s\S]*?\]/, "").trim();
-    } catch {}
+  const quickBlock = extractBlock(content, "[QUICK_REPLIES:");
+  if (quickBlock) {
+    quickReplies = quickBlock.json as string[];
+    message = message.replace(quickBlock.fullMatch, "").trim();
   }
-  
+
   // Parse PROVENANCE block
-  const provMatch = content.match(/\[PROVENANCE:([\s\S]*?)\]/);
-  if (provMatch) {
-    try {
-      provenance = JSON.parse(provMatch[1]);
-      message = message.replace(/\[PROVENANCE:[\s\S]*?\]/, "").trim();
-    } catch {}
+  const provBlock = extractBlock(content, "[PROVENANCE:");
+  if (provBlock) {
+    provenance = provBlock.json as string[];
+    message = message.replace(provBlock.fullMatch, "").trim();
   }
-  
+
   return { message, action, quickReplies, provenance };
 }
 
@@ -79,7 +122,7 @@ export function FinanceChat() {
     mutationFn: async (content: string) => {
       setIsStreaming(true);
       setStreamingMessage("");
-      
+
       const response = await fetch("/api/finance-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -116,7 +159,7 @@ export function FinanceChat() {
                   setPendingAction(parsed.action);
                 }
               }
-            } catch {}
+            } catch { }
           }
         }
       }
@@ -129,6 +172,16 @@ export function FinanceChat() {
     onSettled: () => {
       setIsStreaming(false);
       setStreamingMessage("");
+    },
+  });
+
+  const clearChat = useMutation({
+    mutationFn: async () => {
+      await apiRequest("DELETE", "/api/finance-chat");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/finance-chat"] });
+      setPendingAction(null);
     },
   });
 
@@ -173,11 +226,10 @@ export function FinanceChat() {
         </Avatar>
         <div className={`flex flex-col max-w-[80%] ${isUser ? "items-end" : ""}`}>
           <div
-            className={`rounded-lg px-4 py-2 ${
-              isUser
-                ? "bg-primary text-primary-foreground"
-                : "bg-card border border-card-border"
-            }`}
+            className={`rounded-lg px-4 py-2 ${isUser
+              ? "bg-primary text-primary-foreground"
+              : "bg-card border border-card-border"
+              }`}
           >
             <p className="text-sm whitespace-pre-wrap">{parsed.message}</p>
           </div>
@@ -192,13 +244,16 @@ export function FinanceChat() {
             </div>
           )}
           {!isUser && parsed.action && (
-            <Card className="mt-2 border-chart-1/30 bg-chart-1/5">
+            <Card
+              className="mt-2 border-chart-1/30 bg-chart-1/5 cursor-pointer hover:bg-chart-1/10 transition-colors"
+              onClick={() => setPendingAction(parsed.action!)}
+            >
               <CardContent className="p-3">
                 <div className="flex items-center gap-2 mb-2">
                   <Badge variant="secondary" className="text-xs">
                     {parsed.action.type.replace(/_/g, " ")}
                   </Badge>
-                  <span className="text-xs text-muted-foreground">Pending Confirmation</span>
+                  <span className="text-xs text-muted-foreground">Click to Confirm</span>
                 </div>
                 <p className="text-sm">{parsed.action.description}</p>
               </CardContent>
@@ -237,10 +292,28 @@ export function FinanceChat() {
           <div className="h-8 w-8 rounded-full bg-chart-1 flex items-center justify-center">
             <Bot className="h-4 w-4 text-white" />
           </div>
-          <div>
+          <div className="flex-1">
             <h2 className="font-semibold">Finance AI Assistant</h2>
             <p className="text-xs text-muted-foreground">Ask about invoices, payments, budgets, and more</p>
           </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground hover:text-destructive"
+            onClick={() => {
+              if (window.confirm("Are you sure you want to clear the chat history?")) {
+                clearChat.mutate();
+              }
+            }}
+            disabled={clearChat.isPending}
+            title="New Chat"
+          >
+            {clearChat.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Trash2 className="h-4 w-4" />
+            )}
+          </Button>
         </div>
       </div>
 

@@ -24,7 +24,7 @@ After logging in, you'll see an admin-focused dashboard with:
 
 As a Platform Admin, you can:
 - Manage user accounts and roles (RBAC)
-- Configure external integrations
+- **Integrations**: Configure bank ledger connections
 - View and export audit logs
 - Configure system settings
 - View the main dashboard

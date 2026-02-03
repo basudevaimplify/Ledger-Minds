@@ -5,26 +5,36 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from "recharts";
 
-const cashFlowData = [
-  { month: "Jan", inflow: 45000, outflow: 32000 },
-  { month: "Feb", inflow: 52000, outflow: 38000 },
-  { month: "Mar", inflow: 48000, outflow: 35000 },
-  { month: "Apr", inflow: 61000, outflow: 42000 },
-  { month: "May", inflow: 55000, outflow: 39000 },
-  { month: "Jun", inflow: 67000, outflow: 45000 },
-];
-
-const expenseByCategory = [
-  { category: "Payroll", amount: 85000 },
-  { category: "Software", amount: 12000 },
-  { category: "Marketing", amount: 8500 },
-  { category: "Office", amount: 6200 },
-  { category: "Travel", amount: 4800 },
-  { category: "Other", amount: 3500 },
-];
+interface DashboardStats {
+  totalRevenue: number;
+  totalExpenses: number;
+  netIncome: number;
+  accountsReceivable: number;
+  accountsPayable: number;
+  pendingApprovals: number;
+  customersCount: number;
+  vendorsCount: number;
+  arAging: { label: string; amount: number; count: number }[];
+  apAging: { label: string; amount: number; count: number }[];
+  budgets: { name: string; budget: number; actual: number; period: string }[];
+  closeCycle: {
+    id: number;
+    name: string;
+    completedTasks: number;
+    totalTasks: number;
+    blockedTasks: number;
+    dueDate: string;
+  };
+  pendingInvoices: number;
+  pendingBills: number;
+  pendingJournals: number;
+  pendingPayments: number;
+  cashFlowData: { periodLabel: string; totalRevenue: string; totalExpenses: string }[];
+  expensesByCategory: { category: string; amount: number; percentage: number }[];
+}
 
 export default function Dashboard() {
-  const { data: stats, isLoading } = useQuery({
+  const { data: stats, isLoading } = useQuery<DashboardStats>({
     queryKey: ["/api/dashboard/stats"],
   });
 
@@ -44,47 +54,46 @@ export default function Dashboard() {
     );
   }
 
-  const dashboardStats = stats || {
-    totalRevenue: 328500,
-    totalExpenses: 191000,
-    netIncome: 137500,
-    accountsReceivable: 85400,
-    accountsPayable: 42300,
-    pendingApprovals: 12,
-    customersCount: 48,
-    vendorsCount: 32,
-    arAging: [
-      { label: "Current", amount: 45000, count: 8 },
-      { label: "1-30 days", amount: 22400, count: 5 },
-      { label: "31-60 days", amount: 12000, count: 3 },
-      { label: "61-90 days", amount: 4000, count: 2 },
-      { label: "90+ days", amount: 2000, count: 1 },
-    ],
-    apAging: [
-      { label: "Current", amount: 18000, count: 6 },
-      { label: "1-30 days", amount: 14300, count: 4 },
-      { label: "31-60 days", amount: 7000, count: 2 },
-      { label: "61-90 days", amount: 2000, count: 1 },
-      { label: "90+ days", amount: 1000, count: 1 },
-    ],
-    budgets: [
-      { name: "Marketing", budget: 15000, actual: 12500, period: "Q4 2024" },
-      { name: "Engineering", budget: 95000, actual: 102000, period: "Q4 2024" },
-      { name: "Operations", budget: 25000, actual: 21000, period: "Q4 2024" },
-    ],
+  // Safety fallback if API fails or returns null, though typically react-query handles 'error' status
+  // We expect the API to match the shape defined in routes.ts
+  const dashboardStats: DashboardStats = stats || {
+    totalRevenue: 0,
+    totalExpenses: 0,
+    netIncome: 0,
+    accountsReceivable: 0,
+    accountsPayable: 0,
+    pendingApprovals: 0,
+    customersCount: 0,
+    vendorsCount: 0,
+    arAging: [],
+    apAging: [],
+    budgets: [],
     closeCycle: {
-      id: 1,
-      name: "Q4 2024",
-      completedTasks: 8,
-      totalTasks: 12,
-      blockedTasks: 1,
-      dueDate: "Jan 15, 2025",
+      id: 0,
+      name: "N/A",
+      completedTasks: 0,
+      totalTasks: 0,
+      blockedTasks: 0,
+      dueDate: "",
     },
-    pendingInvoices: 5,
-    pendingBills: 3,
-    pendingJournals: 2,
-    pendingPayments: 2,
+    pendingInvoices: 0,
+    pendingBills: 0,
+    pendingJournals: 0,
+    pendingPayments: 0,
+    cashFlowData: [],
+    expensesByCategory: []
   };
+
+  // Transform backend data for Charts
+  // Backend returns DESC order (newest first), so we reverse for chronological chart
+  const cashFlowData = (dashboardStats.cashFlowData || []).map((d: any) => ({
+    month: d.periodLabel.split(" ")[0], // "Jan 2025" -> "Jan"
+    inflow: Number(d.totalRevenue),
+    outflow: Number(d.totalExpenses),
+  })).reverse();
+
+  // Expenses are already in correct format { category, amount, percentage }
+  const expenseByCategory = dashboardStats.expensesByCategory || [];
 
   return (
     <div className="p-6 space-y-6" data-testid="page-dashboard">
@@ -99,26 +108,26 @@ export default function Dashboard() {
         <MetricCard
           title="Total Revenue"
           value={`$${dashboardStats.totalRevenue.toLocaleString()}`}
-          change="+12.5%"
-          changeType="positive"
+          change="+0.0%" // Trend calc requires prev month comparison, can add later
+          changeType="neutral"
           icon={<TrendingUp className="h-4 w-4" />}
-          subtitle="vs last month"
+          subtitle="current month"
         />
         <MetricCard
           title="Total Expenses"
           value={`$${dashboardStats.totalExpenses.toLocaleString()}`}
-          change="+8.2%"
-          changeType="negative"
+          change="+0.0%"
+          changeType="neutral"
           icon={<Receipt className="h-4 w-4" />}
-          subtitle="vs last month"
+          subtitle="current month"
         />
         <MetricCard
           title="Net Income"
           value={`$${dashboardStats.netIncome.toLocaleString()}`}
-          change="+18.3%"
-          changeType="positive"
+          change="+0.0%"
+          changeType="neutral"
           icon={<DollarSign className="h-4 w-4" />}
-          subtitle="vs last month"
+          subtitle="current month"
         />
         <MetricCard
           title="Pending Approvals"

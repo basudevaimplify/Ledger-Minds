@@ -641,6 +641,8 @@ Before deploying to production:
 - [ ] Set up database backups
 - [ ] Configure firewall rules
 - [ ] Enable rate limiting
+- [ ] Configure `trust proxy` if behind reverse proxy (set to `1` or IP)
+- [ ] Adjust rate limiting thresholds for traffic patterns (`RATE_LIMIT_*` env vars)
 - [ ] Review CORS settings
 
 ---

@@ -24,7 +24,7 @@ This document provides a comprehensive list of all platform features organized b
   - Receivables aging with DSO (Days Sales Outstanding)
   - Payables aging with DPO (Days Payable Outstanding)
   - Expense breakdown by category
-  - External sync status (Zoho/Tally)
+  - Expense breakdown by category
 
 ### Budgeting & Planning
 - **Budget Management**: Create, modify, and monitor budgets by cost center, department, or project
@@ -221,14 +221,12 @@ This document provides a comprehensive list of all platform features organized b
 - Action buttons for quick responses
 
 ### Document Management (Based on Permissions)
-- AI-powered OCR for scanned documents
+- AI-powered text extraction (OCR) for scanned documents
 - Automatic document classification
-- Handwriting recognition
-- PDF text extraction
 
 ### India Tax Compliance Features (Finance Roles)
 - GST treatment and place of supply
-- Self-TDS with section and rate configuration
+- Self-TDS with section and rate configuration (Calculation Only; Filing coming soon)
 - RCM (Reverse Charge Mechanism) support
 - GSTIN validation (15-character)
 - HSN/SAC code mapping
@@ -243,8 +241,6 @@ This document provides a comprehensive list of all platform features organized b
 - Export capabilities for regulatory reporting
 
 ### External Integrations (Admin/Finance Admin)
-- Zoho Books sync with timestamp tracking
-- Tally Prime integration
 - Bank ledger connections
 - Sync logs and error tracking
 
